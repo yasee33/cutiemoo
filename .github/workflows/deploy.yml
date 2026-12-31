@@ -22,6 +22,10 @@ jobs:
           window.SUPABASE_URL = 'https://kzukeebkuzupqllzvmav.supabase.co';
           window.SUPABASE_KEY = 'sb_publishable_3laWxWlfSgju7jdOqFDV9w_sHY6twYr';
           EOF
+      - name: Add the mobile styles
+        run: |
+          cp mobile.css build/cutiemoo-site/
+          sed -i 's#</head>#<link rel="stylesheet" href="mobile.css"></head>#' build/cutiemoo-site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/cutiemoo-site
