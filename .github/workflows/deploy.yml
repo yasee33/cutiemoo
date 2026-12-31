@@ -1,0 +1,29 @@
+name: Deploy account book
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack the site and add the public connection values
+        run: |
+          unzip -q ./*cutiemoo-netlify-supabase.zip -d build
+          cat > build/cutiemoo-site/config.js <<EOF
+          window.SUPABASE_URL = 'https://kzukeebkuzupqllzvmav.supabase.co';
+          window.SUPABASE_KEY = 'sb_publishable_3laWxWlfSgju7jdOqFDV9w_sHY6twYr';
+          EOF
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/cutiemoo-site
+      - id: publish
+        uses: actions/deploy-pages@v4
