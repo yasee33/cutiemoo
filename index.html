@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cutiemoo</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font:16px system-ui,sans-serif;background:#fff7f9;color:#2b1d22}
+  main{max-width:640px;margin:0 auto;padding:16px}
+  h1{margin:8px 0;color:#b83266}
+  .card{background:#fff;border:1px solid #f0d5de;border-radius:12px;padding:14px;margin:12px 0}
+  label{display:block;font-size:13px;margin:8px 0 2px}
+  input,select{width:100%;padding:10px;border:1px solid #d9bcc6;border-radius:8px;font:inherit;background:#fff}
+  button{padding:10px 14px;border:0;border-radius:8px;background:#b83266;color:#fff;font:inherit;cursor:pointer;margin-top:10px}
+  button.plain{background:#f4e3e9;color:#2b1d22}
+  button:disabled{opacity:.6}
+  .row{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+  .totals{display:flex;gap:8px;text-align:center}
+  .totals div{flex:1;font-size:13px}
+  .totals b{display:block;font-size:18px}
+  .in{color:#18794e}.out{color:#c2352b}
+  #msg{color:#c2352b;min-height:1.2em}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>cutiemoo</h1>
+  <p id="msg" role="status"></p>
+
+  <form id="login" class="card" hidden>
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+    <button>Sign in</button>
+  </form>
+
+  <section id="app" hidden>
+    <div class="row"><span id="who"></span><button id="logout" class="plain">Sign out</button></div>
+    <div class="card totals">
+      <div>Money in<b id="tin" class="in"></b></div>
+      <div>Money out<b id="tout" class="out"></b></div>
+      <div>Balance<b id="tbal"></b></div>
+    </div>
+    <form id="add" class="card">
+      <label for="type">Type</label>
+      <select id="type"><option value="out">Money out</option><option value="in">Money in</option></select>
+      <label for="date">Date</label><input id="date" type="date" required>
+      <label for="amount">Amount (₹)</label><input id="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required>
+      <label for="by">Paid or received by</label><input id="by" required>
+      <label for="note">Note</label><input id="note">
+      <label for="file">Proof (photo or PDF, up to 10 MB)</label>
+      <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf">
+      <button id="save">Save record</button>
+    </form>
+    <div id="list"></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// The publishable key is meant to be public. The database rules control access.
+const db = supabase.createClient(
+  "https://kzukeebkuzupqllzvmav.supabase.co",
+  "sb_publishable_3laWxWlfSgju7jdOqFDV9w_sHY6twYr"
+);
+const $ = id => document.getElementById(id);
+const rupees = n => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(n);
+const say = text => { $("msg").textContent = text || ""; };
+let isAdmin = false;
+
+function today() {
+  const d = new Date();
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+async function start() {
+  const { data: { session } } = await db.auth.getSession();
+  $("login").hidden = !!session;
+  $("app").hidden = true;
+  if (!session) return;
+
+  const member = await db.rpc("is_member");
+  if (member.error || !member.data) {
+    say(member.error ? member.error.message : "This account is not on the partner list.");
+    await db.auth.signOut();
+    $("login").hidden = false;
+    return;
+  }
+  isAdmin = (await db.rpc("is_admin")).data === true;
+  $("who").textContent = session.user.email + (isAdmin ? " (admin)" : "");
+  $("date").value = today();
+  $("app").hidden = false;
+  await load();
+}
+
+async function load() {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("docs").select("path,data").order("path").range(from, from + 999);
+    if (error) return say(error.message);
+    rows.push(...data);
+    if (data.length < 1000) break;
+  }
+  rows.sort((a, b) => String(b.data.date).localeCompare(String(a.data.date)));
+
+  let tin = 0, tout = 0;
+  $("list").replaceChildren(...rows.map(row => {
+    const r = row.data;
+    const paise = Math.round(Number(r.amount || 0) * 100);
+    if (r.type === "in") tin += paise; else tout += paise;
+
+    const card = document.createElement("div");
+    card.className = "card";
+    const line = (text, cls) => {
+      const el = document.createElement("div");
+      el.textContent = text;
+      if (cls) el.className = cls;
+      card.append(el);
+    };
+    line((r.type === "in" ? "+ " : "- ") + rupees(paise / 100), r.type === "in" ? "in" : "out");
+    line([r.date, r.by, r.note].filter(Boolean).join(" · "));
+
+    const button = (text, action) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.className = "plain";
+      b.onclick = action;
+      card.append(b, " ");
+    };
+    if (r.proof) button("View proof", () => viewProof(r.proof));
+    if (isAdmin) button("Delete", () => remove(row));
+    return card;
+  }));
+  $("tin").textContent = rupees(tin / 100);
+  $("tout").textContent = rupees(tout / 100);
+  $("tbal").textContent = rupees((tin - tout) / 100);
+}
+
+async function viewProof(path) {
+  // Open the tab first so phone browsers do not block it.
+  const tab = window.open("", "_blank");
+  const { data, error } = await db.storage.from("proofs").createSignedUrl(path, 120);
+  if (error) { if (tab) tab.close(); return say(error.message); }
+  if (tab) { tab.opener = null; tab.location = data.signedUrl; }
+  else location.href = data.signedUrl;
+}
+
+async function remove(row) {
+  if (!confirm("Delete this record and its proof? This cannot be undone.")) return;
+  const { error } = await db.from("docs").delete().eq("path", row.path);
+  if (error) return say(error.message);
+  if (row.data.proof) {
+    const file = await db.storage.from("proofs").remove([row.data.proof]);
+    if (file.error) say("Record deleted, but the proof file was not: " + file.error.message);
+  }
+  await load();
+}
+
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  say("");
+  const { error } = await db.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+  if (error) return say(error.message);
+  $("password").value = "";
+  await start();
+};
+
+$("logout").onclick = async () => { await db.auth.signOut(); $("list").replaceChildren(); say(""); await start(); };
+
+$("add").onsubmit = async e => {
+  e.preventDefault();
+  say("");
+  $("save").disabled = true;
+  try {
+    const id = crypto.randomUUID();
+    const record = {
+      type: $("type").value,
+      date: $("date").value,
+      amount: Number($("amount").value),
+      by: $("by").value.trim(),
+      note: $("note").value.trim()
+    };
+    const file = $("file").files[0];
+    if (file) {
+      const path = id + "." + file.name.split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const upload = await db.storage.from("proofs").upload(path, file, { contentType: file.type });
+      if (upload.error) return say(upload.error.message);
+      record.proof = path;
+    }
+    const { error } = await db.from("docs").insert({ path: "records/" + id, data: record });
+    if (error) return say(error.message);
+    $("add").reset();
+    $("date").value = today();
+    await load();
+  } finally {
+    $("save").disabled = false;
+  }
+};
+
+start();
+</script>
+</body>
+</html>
