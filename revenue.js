@@ -565,3 +565,45 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
 })();
+
+// Entries: revenue, expense and partner payments are kept apart, each with its own colour.
+(() => {
+  const css = document.createElement('style');
+  css.textContent = `
+    #list tr.k-revenue{background:#1f9d7424;border-left:6px solid #1f9d74}
+    #list tr.k-expense{background:#d9467a14;border-left:6px solid #d9467a}
+    #list tr.k-transfer{background:#7a7a9a18;border-left:6px solid #8a86b0}
+    #list tr.k-revenue td:nth-child(2),#list tr.k-revenue td:nth-child(4){color:#159365;font-weight:700}
+    #list tr.k-expense td:nth-child(2),#list tr.k-expense td:nth-child(4){color:#d13b6f;font-weight:700}
+    #list tr.k-revenue td:nth-child(4)::before{content:'+ '}
+    #list tr.k-expense td:nth-child(4)::before{content:'− '}
+    #list tr.grp{display:table-row;border:0;padding:0;margin:0;background:none;animation:none}
+    #list tr.grp td{display:table-cell;color:#fff;font-weight:700;font-size:15px;padding:10px 12px}
+    #list tr.g-revenue td{background:#157a59}
+    #list tr.g-expense td{background:#b82e66}
+    #list tr.g-transfer td{background:#5f5a86}
+    @media(max-width:600px){#list tr.grp{display:block;margin:18px 0 8px}#list tr.grp:first-child{margin-top:0}#list tr.grp td{display:block;border-radius:12px}}`;
+  document.head.append(css);
+
+  const groups = [['revenue', '💰 Revenue', x => x.type === 'revenue'], ['expense', '🧾 Expense', x => x.type === 'invest' || x.type === 'direct'],
+    ['transfer', '🤝 Partner payments', x => x.type === 'transfer']];
+  function regroup() {
+    const list = inRange(), body = $('list'), rows = [...body.children];
+    if (!list.length) return;
+    const out = [];
+    for (const [key, title, match] of groups) {
+      const mine = list.map((x, i) => [x, rows[i]]).filter(([x, tr]) => tr && match(x));
+      if (!mine.length) continue;
+      const head = document.createElement('tr'), cell = document.createElement('td');
+      head.className = 'grp g-' + key;
+      cell.colSpan = 5;
+      cell.textContent = title + ' (' + mine.length + '): ' + money(mine.reduce((t, [x]) => t + x.paise, 0));
+      head.append(cell);
+      out.push(head, ...mine.map(([, tr]) => { tr.className = 'k-' + key; return tr; }));
+    }
+    body.replaceChildren(...out);
+  }
+  const baseRender = render;
+  render = function () { baseRender(); regroup(); };
+  render();
+})();
