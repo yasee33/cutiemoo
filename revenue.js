@@ -671,3 +671,62 @@
   render = function () { baseRender(); show(); };
   render();
 })();
+
+// Activity log: records each visit; only the admin gets a page that shows it.
+(() => {
+  const add = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  // Calls the database with the signed-in person's own session.
+  async function api(path, options = {}) {
+    const key = Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k));
+    const token = JSON.parse(localStorage.getItem(key)).access_token;
+    const r = await fetch(window.SUPABASE_URL + '/rest/v1/' + path, { ...options,
+      headers: { apikey: window.SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
+    if (!r.ok) throw new Error(r.status);
+    return r.status === 204 ? null : r.json();
+  }
+
+  function setup() {
+    const nav = document.querySelector('nav');
+    const tab = add('button', { type: 'button', textContent: '📜 Activity' });
+    tab.style.cssText = 'flex:1 1 auto;padding:8px 12px';
+    const body = add('tbody', {}), msg = add('div', { className: 'mut' });
+    const refresh = add('button', { type: 'button', className: 'sm', textContent: 'Refresh' });
+    const card = add('section', { className: 'card', id: 'activityCard', hidden: true }, add('h2', { textContent: '📜 Activity log' }),
+      add('div', { className: 'mut', textContent: 'Only the admin can see this. It shows the latest 200 visits and changes.' }), refresh, msg,
+      add('div', { className: 'wrap' }, add('table', {}, add('thead', {}, add('tr', {}, add('th', { textContent: 'When' }), add('th', { textContent: 'Who' }), add('th', { textContent: 'What' }))), body)));
+    document.querySelector('main section.card').parentNode.insertBefore(card, $('out').closest('p'));
+    nav.append(tab);
+
+    async function load() {
+      msg.textContent = 'Loading…';
+      try {
+        const rows = await api('activity?select=at,email,action,detail&order=id.desc&limit=200');
+        body.replaceChildren(...rows.map(x => add('tr', {},
+          add('td', { textContent: new Date(x.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) }),
+          add('td', { textContent: x.email.split('@')[0] }),
+          add('td', {}, x.action, add('div', { className: 'mut', textContent: x.detail })))));
+        msg.textContent = rows.length ? '' : 'Nothing recorded yet.';
+      } catch (_) { msg.textContent = 'Could not load the activity log. Refresh the page and try again.'; }
+    }
+    refresh.onclick = load;
+    nav.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b !== tab) { card.hidden = true; tab.className = ''; return; }
+      document.querySelectorAll('main section.card').forEach(s => { s.hidden = s !== card; });
+      nav.querySelectorAll('button').forEach(x => { x.className = x === tab ? 'pri' : ''; });
+      load();
+    });
+  }
+
+  let started = false;
+  function start() {
+    if (started || !db || !ready) return;
+    started = true;
+    api('rpc/log_visit', { method: 'POST', body: '{}' }).catch(() => {});
+    if (window.isAdmin) setup();
+  }
+  const baseRender = render;
+  render = function () { baseRender(); start(); };
+  start();
+})();
