@@ -607,3 +607,67 @@
   render = function () { baseRender(); regroup(); };
   render();
 })();
+
+// Entries page: Revenue and Expense are separate views, each in its own colour.
+(() => {
+  const sec = $('list').closest('section');
+  sec.id = 'entriesCard';
+  const css = document.createElement('style');
+  css.textContent = `
+    #entriesCard[data-kind=revenue]{background:linear-gradient(180deg,#1fbf8a45,#1fbf8a14);border-color:#1f9d74}
+    #entriesCard[data-kind=expense]{background:linear-gradient(180deg,#ff5f9540,#ff5f9512);border-color:#d9467a}
+    #entriesCard[data-kind=transfer]{background:linear-gradient(180deg,#8f7cf040,#8f7cf012);border-color:#7d6bd8}
+    #entriesCard>h2{font-size:20px}
+    #kinds{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    #kinds button{flex:1 1 130px;border:2px solid var(--c);color:var(--ink);background:var(--card);border-radius:16px;padding:10px;font-weight:700}
+    #kinds button b{display:block;font-size:19px;color:var(--c)}
+    #kinds button[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:0 6px 16px #0003}
+    #kinds button[aria-pressed=true] b{color:#fff}
+    #list tr.grp{display:none!important}
+    #list tr.k-revenue,#list tr.k-expense,#list tr.k-transfer{background-color:var(--card);background-image:linear-gradient(90deg,var(--tint),transparent)}
+    #list tr.k-revenue{--tint:#1fbf8a30}#list tr.k-expense{--tint:#ff5f952b}#list tr.k-transfer{--tint:#8f7cf02b}
+    #list tr.none td{padding:14px;text-align:center}`;
+  document.head.append(css);
+
+  const kinds = [['revenue', '💰 Revenue', '#157a59', x => x.type === 'revenue'], ['expense', '🧾 Expense', '#b82e66', x => x.type === 'invest' || x.type === 'direct'],
+    ['transfer', '🤝 Payments', '#6453b5', x => x.type === 'transfer']];
+  let chosen = 'revenue';
+  const bar = document.createElement('div');
+  bar.id = 'kinds';
+  const buttons = kinds.map(([key, , colour]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.kind = key; b.style.setProperty('--c', colour);
+    b.onclick = () => { chosen = key; render(); };
+    bar.append(b);
+    return b;
+  });
+  sec.querySelector('h2').after(bar);
+
+  function show() {
+    const list = inRange();
+    kinds.forEach(([key, title, , match], i) => {
+      const mine = list.filter(match), total = document.createElement('b');
+      total.textContent = money(mine.reduce((t, x) => t + x.paise, 0));
+      buttons[i].replaceChildren(title + ' (' + mine.length + ')', total);
+      buttons[i].setAttribute('aria-pressed', String(key === chosen));
+    });
+    sec.dataset.kind = chosen;
+    const body = $('list');
+    let shown = 0;
+    [...body.children].forEach(tr => {
+      const on = tr.classList.contains('k-' + chosen);
+      tr.hidden = !on;
+      if (on) shown++;
+    });
+    if (!shown) {
+      const tr = document.createElement('tr'), td = document.createElement('td');
+      tr.className = 'none'; td.colSpan = 5; td.className = 'mut';
+      td.textContent = 'No ' + (chosen === 'transfer' ? 'partner payments' : chosen) + ' in these dates.';
+      tr.append(td);
+      body.replaceChildren(...[...body.children].filter(r => r.className), tr);
+    }
+  }
+  const baseRender = render;
+  render = function () { baseRender(); show(); };
+  render();
+})();
