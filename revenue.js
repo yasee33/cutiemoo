@@ -454,5 +454,114 @@
     return baseCsv() + '\r\n' + out.map(r => r.map(q).join(',')).join('\r\n');
   };
 
+  window.assetList = all;
   showChoice(); render();
+})();
+
+// One page per section, with tabs at the top.
+(() => {
+  const pages = [['dash', '📊 Dashboard', $('stats').closest('section')], ['add', '➕ Add entry', $('f').closest('section')],
+    ['assets', '📦 Assets', $('assetsCard')], ['partners', '🤝 Partners', $('ptab').closest('section')], ['entries', '🧾 Entries', $('list').closest('section')]];
+  const nav = document.createElement('nav');
+  nav.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;position:sticky;top:0;z-index:5;padding:8px 0;background:var(--bg)';
+  const buttons = pages.map(([key, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.dataset.page = key;
+    b.style.cssText = 'flex:1 1 auto;padding:8px 12px';
+    b.onclick = () => open(key);
+    nav.append(b);
+    return b;
+  });
+  pages[0][2].parentNode.insertBefore(nav, $('where').nextSibling);
+  function open(key) {
+    if (!pages.some(p => p[0] === key)) key = 'dash';
+    pages.forEach(([k, , sec], i) => { sec.hidden = k !== key; buttons[i].className = k === key ? 'pri' : ''; buttons[i].setAttribute('aria-current', k === key ? 'page' : 'false'); });
+    try { sessionStorage.setItem('page', key); } catch (_) {}
+  }
+  const baseEdit = edit;
+  edit = function (x) { open('add'); baseEdit(x); };
+  let saved = null;
+  try { saved = sessionStorage.getItem('page'); } catch (_) {}
+  open(saved);
+})();
+
+// Excel download with a separate sheet for each section.
+(() => {
+  const enc = new TextEncoder();
+  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc = b => { let c = 0xffffffff; for (const v of b) c = table[(c ^ v) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  // An .xlsx file is a zip of XML files. Files are stored without compression.
+  function zip(files) {
+    const parts = [], dir = [];
+    let offset = 0;
+    const head = (size, fields) => { const v = new DataView(new ArrayBuffer(size)); let p = 0; for (const [n, x] of fields) { n === 2 ? v.setUint16(p, x, true) : v.setUint32(p, x, true); p += n; } return new Uint8Array(v.buffer); };
+    for (const [path, text] of files) {
+      const name = enc.encode(path), data = enc.encode(text), sum = crc(data);
+      const common = [[2, 20], [2, 0x800], [2, 0], [2, 0], [2, 0x21], [4, sum], [4, data.length], [4, data.length], [2, name.length], [2, 0]];
+      parts.push(head(30, [[4, 0x04034b50], ...common]), name, data);
+      dir.push(head(46, [[4, 0x02014b50], [2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]), name);
+      offset += 30 + name.length + data.length;
+    }
+    const length = dir.reduce((n, a) => n + a.length, 0);
+    return new Blob([...parts, ...dir, head(22, [[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, length], [4, offset], [2, 0]])],
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  const xml = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const rupees = paise => paise / 100;
+  const H = (...cells) => ({ bold: true, cells });
+  // Text is written as text, so nothing typed by a user can run as a formula.
+  const sheetXml = rows => '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="30" customWidth="1"/><col min="2" max="10" width="18" customWidth="1"/></cols><sheetData>' +
+    rows.map(r => '<row>' + (r.cells || r).map(v => typeof v === 'number' ? '<c' + (Number.isInteger(v) && r.count ? '' : ' s="2"') + '><v>' + v + '</v></c>'
+      : '<c t="inlineStr"' + (r.bold ? ' s="1"' : '') + '><is><t xml:space="preserve">' + xml(v) + '</t></is></c>').join('') + '</row>').join('') + '</sheetData></worksheet>';
+
+  function workbook(sheets) {
+    const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+    const rels = list => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      list.map(([t, target], i) => '<Relationship Id="rId' + (i + 1) + '" Type="' + rel + '/' + t + '" Target="' + target + '"/>').join('') + '</Relationships>';
+    return zip([
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' + type + 'sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="' + type + 'styles+xml"/>' +
+        sheets.map((_, i) => '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="' + type + 'worksheet+xml"/>').join('') + '</Types>'],
+      ['_rels/.rels', rels([['officeDocument', 'xl/workbook.xml']])],
+      ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="' + main + '" xmlns:r="' + rel + '"><sheets>' +
+        sheets.map(([name], i) => '<sheet name="' + xml(name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels', rels([...sheets.map((_, i) => ['worksheet', 'worksheets/sheet' + (i + 1) + '.xml']), ['styles', 'styles.xml']])],
+      ['xl/styles.xml', '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="' + main + '"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf/><xf fontId="1" applyFont="1"/><xf numFmtId="4" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'],
+      ...sheets.map(([, rows], i) => ['xl/worksheets/sheet' + (i + 1) + '.xml', sheetXml(rows)])
+    ]);
+  }
+
+  function sheets() {
+    const list = inRange(), revenue = list.filter(x => x.type === 'revenue'), expense = list.filter(x => x.type === 'invest' || x.type === 'direct');
+    const lines = x => Array.isArray(x.sizes) ? x.sizes.filter(s => s && s.qty > 0) : [];
+    const account = v => v === 'company' ? 'Company account' : /^p[0-3]$/.test(v) ? pname(Number(v[1])) + "'s account" : '';
+    const group = (pairs) => { const m = new Map(); pairs.forEach(([k, n]) => m.set(k, (m.get(k) || 0) + n)); return [...m].sort((a, b) => b[1] - a[1]); };
+    const pieces = key => group(revenue.flatMap(x => lines(x).filter(s => s[key]).map(s => [s[key], s.qty]))).map(([k, n]) => ({ count: true, cells: [k, n] }));
+    const moneyRows = label => group(revenue.map(x => [label(x), x.paise])).map(([k, p]) => [k, rupees(p)]);
+    const s = split(), assets = window.assetList();
+    const period = ($('from').value || 'start') + ' to ' + ($('to').value || 'today');
+    return [
+      ['Dashboard', [H('Cutiemoo Accounts report', period), [], ...totals(list).map(([n, v]) => [n, rupees(v)]), ['Total assets (all dates)', rupees(assets.reduce((t, a) => t + a.paise, 0))],
+        [], H('Best-selling sizes', 'Pieces'), ...pieces('size'), [], H('Best-selling products', 'Pieces'), ...pieces('name'),
+        [], H('Money by payment method', 'Amount (INR)'), ...moneyRows(x => x.payMode || 'Not set'), [], H('Money received by account', 'Amount (INR)'), ...moneyRows(x => account(x.recv) || 'Not set')]],
+      ['Expense', [H('Date', 'Type', 'Name', 'Paid by', 'Amount (INR)', 'Asset', 'Note', 'Proof'),
+        ...expense.map(x => [x.date, NAMES[x.type], x.cat || '', isP(x.by) ? pname(x.by) : '', rupees(x.paise), x.asset === true ? 'Yes' : 'No', x.note || '', hasProof(x) ? 'Yes' : 'No'])]],
+      ['Revenue', [H('Date', 'Sale name', 'Order ID', 'Products', 'Payment method', 'Received by', 'Amount (INR)', 'Note', 'Proof'),
+        ...revenue.map(x => [x.date, x.cat || '', x.orderId || '', lines(x).map(i => (i.name ? i.name + ' ' : '') + i.size + ' x ' + i.qty).join(', '), x.payMode || '', account(x.recv), rupees(x.paise), x.note || '', hasProof(x) ? 'Yes' : 'No'])]],
+      ['Assets', [H('Date', 'Item', 'Value (INR)', 'Source'), ...assets.map(a => [a.date, a.name, rupees(a.paise), a.entry ? 'From expense' : 'Added by hand'])]],
+      ['Partners', [H('Partner (all dates)', 'Put in', 'Fair share', 'Difference'), ...s.rows.map(r => [r.name, rupees(r.paid), rupees(r.fair), rupees(r.diff)]),
+        [], H('Payment needed: from', 'To', 'Amount (INR)'), ...s.pays.map(p => [pname(p.from), pname(p.to), rupees(p.paise)]),
+        [], H('Payments made: date', 'From', 'To', 'Amount (INR)'), ...items.filter(x => x.type === 'transfer').map(x => [x.date, pname(x.by), pname(x.to), rupees(x.paise)])]]
+    ];
+  }
+
+  $('csv').textContent = 'Download Excel report';
+  $('csv').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(workbook(sheets()));
+    a.download = 'cutiemoo-accounts-report.xlsx';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
 })();
