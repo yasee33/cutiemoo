@@ -26,6 +26,10 @@ jobs:
         run: |
           cp mobile.css build/cutiemoo-site/
           sed -i 's#</head>#<link rel="stylesheet" href="mobile.css"></head>#' build/cutiemoo-site/index.html
+      - name: Add the revenue features
+        run: |
+          cp revenue.js build/cutiemoo-site/
+          sed -i 's#</body>#<script src="revenue.js"></script></body>#' build/cutiemoo-site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/cutiemoo-site
