@@ -608,70 +608,6 @@
   render();
 })();
 
-// Entries page: Revenue and Expense are separate views, each in its own colour.
-(() => {
-  const sec = $('list').closest('section');
-  sec.id = 'entriesCard';
-  const css = document.createElement('style');
-  css.textContent = `
-    #entriesCard[data-kind=revenue]{background:linear-gradient(180deg,#1fbf8a45,#1fbf8a14);border-color:#1f9d74}
-    #entriesCard[data-kind=expense]{background:linear-gradient(180deg,#ff5f9540,#ff5f9512);border-color:#d9467a}
-    #entriesCard[data-kind=transfer]{background:linear-gradient(180deg,#8f7cf040,#8f7cf012);border-color:#7d6bd8}
-    #entriesCard>h2{font-size:20px}
-    #kinds{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-    #kinds button{flex:1 1 130px;border:2px solid var(--c);color:var(--ink);background:var(--card);border-radius:16px;padding:10px;font-weight:700}
-    #kinds button b{display:block;font-size:19px;color:var(--c)}
-    #kinds button[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:0 6px 16px #0003}
-    #kinds button[aria-pressed=true] b{color:#fff}
-    #list tr.grp{display:none!important}
-    #list tr.k-revenue,#list tr.k-expense,#list tr.k-transfer{background-color:var(--card);background-image:linear-gradient(90deg,var(--tint),transparent)}
-    #list tr.k-revenue{--tint:#1fbf8a30}#list tr.k-expense{--tint:#ff5f952b}#list tr.k-transfer{--tint:#8f7cf02b}
-    #list tr.none td{padding:14px;text-align:center}`;
-  document.head.append(css);
-
-  const kinds = [['revenue', '💰 Revenue', '#157a59', x => x.type === 'revenue'], ['expense', '🧾 Expense', '#b82e66', x => x.type === 'invest' || x.type === 'direct'],
-    ['transfer', '🤝 Payments', '#6453b5', x => x.type === 'transfer']];
-  let chosen = 'revenue';
-  const bar = document.createElement('div');
-  bar.id = 'kinds';
-  const buttons = kinds.map(([key, , colour]) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.kind = key; b.style.setProperty('--c', colour);
-    b.onclick = () => { chosen = key; render(); };
-    bar.append(b);
-    return b;
-  });
-  sec.querySelector('h2').after(bar);
-
-  function show() {
-    const list = inRange();
-    kinds.forEach(([key, title, , match], i) => {
-      const mine = list.filter(match), total = document.createElement('b');
-      total.textContent = money(mine.reduce((t, x) => t + x.paise, 0));
-      buttons[i].replaceChildren(title + ' (' + mine.length + ')', total);
-      buttons[i].setAttribute('aria-pressed', String(key === chosen));
-    });
-    sec.dataset.kind = chosen;
-    const body = $('list');
-    let shown = 0;
-    [...body.children].forEach(tr => {
-      const on = tr.classList.contains('k-' + chosen);
-      tr.hidden = !on;
-      if (on) shown++;
-    });
-    if (!shown) {
-      const tr = document.createElement('tr'), td = document.createElement('td');
-      tr.className = 'none'; td.colSpan = 5; td.className = 'mut';
-      td.textContent = 'No ' + (chosen === 'transfer' ? 'partner payments' : chosen) + ' in these dates.';
-      tr.append(td);
-      body.replaceChildren(...[...body.children].filter(r => r.className), tr);
-    }
-  }
-  const baseRender = render;
-  render = function () { baseRender(); show(); };
-  render();
-})();
-
 // Activity log: records each visit; only the admin gets a page that shows it.
 (() => {
   const add = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -731,30 +667,65 @@
   start();
 })();
 
-// Entries page: weekly or monthly view, with the total amount.
+// Entries page: pick Revenue, Expense, Payments or Net, then the period. Each shows only its own total.
 (() => {
   const add = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const sec = $('list').closest('section');
+  sec.id = 'entriesCard';
+  const css = document.createElement('style');
+  css.textContent = `
+    #entriesCard[data-kind=revenue]{background:linear-gradient(180deg,#1fbf8a45,#1fbf8a14);border-color:#1f9d74}
+    #entriesCard[data-kind=expense]{background:linear-gradient(180deg,#ff5f9540,#ff5f9512);border-color:#d9467a}
+    #entriesCard[data-kind=transfer]{background:linear-gradient(180deg,#8f7cf040,#8f7cf012);border-color:#7d6bd8}
+    #entriesCard[data-kind=net]{background:linear-gradient(180deg,#ffb84d45,#ffb84d14);border-color:#d98a1f}
+    #entriesCard[data-kind=net] .wrap{display:none}
+    #entriesCard>h2{font-size:20px}
+    #kinds,#periods{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+    #kinds button{flex:1 1 130px;border:2px solid var(--c);color:var(--ink);background:var(--card);border-radius:16px;padding:12px;font-weight:700}
+    #kinds button[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:0 6px 16px #0003}
+    #periods button{flex:1}
+    #periodTotal>div{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:10px;text-align:center;margin-bottom:10px}
+    #periodTotal b{display:block;font-size:24px}
+    #list tr.grp{display:none!important}
+    #list tr.k-revenue,#list tr.k-expense,#list tr.k-transfer{background-color:var(--card);background-image:linear-gradient(90deg,var(--tint),transparent)}
+    #list tr.k-revenue{--tint:#1fbf8a30}#list tr.k-expense{--tint:#ff5f952b}#list tr.k-transfer{--tint:#8f7cf02b}
+    #list tr.none td{padding:14px;text-align:center}`;
+  document.head.append(css);
+
+  const kinds = { revenue: ['💰 Revenue', '#157a59', x => x.type === 'revenue'], expense: ['🧾 Expense', '#b82e66', x => x.type === 'invest' || x.type === 'direct'],
+    transfer: ['🤝 Payments', '#6453b5', x => x.type === 'transfer'], net: ['📈 Net revenue', '#9a5b00', () => false] };
+  let chosen = 'revenue';
+  const button = (text, click) => { const b = add('button', { type: 'button', textContent: text }); b.onclick = click; return b; };
+  const bar = add('div', { id: 'kinds' }, ...Object.entries(kinds).map(([key, [title, colour]]) => {
+    const b = button(title, () => { chosen = key; render(); });
+    b.dataset.kind = key; b.style.setProperty('--c', colour);
+    return b;
+  }));
+
   const week = d => { const s = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7); return [iso(s), iso(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6))]; };
   const month = d => [iso(new Date(d.getFullYear(), d.getMonth(), 1)), iso(new Date(d.getFullYear(), d.getMonth() + 1, 0))];
   const day = s => new Date(s + 'T00:00:00');
   const short = s => day(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
   function pick(range) { $('from').value = range ? range[0] : ''; $('to').value = range ? range[1] : ''; render(); }
-  // Which view do the chosen dates match?
-  function kind() {
+  // Which period do the chosen dates match?
+  function period() {
     const a = $('from').value, b = $('to').value;
     if (!a && !b) return 'all';
     for (const [name, range] of [['week', week], ['month', month]]) if (a && range(day(a)).join() === [a, b].join()) return name;
     return 'custom';
   }
 
-  const button = (text, click) => { const b = add('button', { type: 'button', textContent: text }); b.onclick = click; return b; };
   const views = [['week', button('Weekly', () => pick(week(new Date())))], ['month', button('Monthly', () => pick(month(new Date())))], ['all', button('All', () => pick(null))]];
-  const row = add('div', {}, ...views.map(v => v[1]));
-  row.style.cssText = 'display:flex;gap:8px;margin-bottom:8px';
-  views.forEach(v => { v[1].style.flex = '1'; });
+  const periods = add('div', { id: 'periods' }, ...views.map(v => v[1]));
+
+  // Dates chosen by hand.
+  const from = add('input', { type: 'date' }), to = add('input', { type: 'date' });
+  from.onchange = to.onchange = () => pick([from.value, to.value]);
+  const dates = add('div', { className: 'row' }, add('label', {}, 'From', from), add('label', {}, 'To', to));
+  dates.style.marginBottom = '10px';
 
   function move(step) {
-    const k = kind(), d = day($('from').value);
+    const k = period(), d = day($('from').value);
     pick(k === 'week' ? week(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * step)) : month(new Date(d.getFullYear(), d.getMonth() + step, 1)));
   }
   const prev = button('◀', () => move(-1)), next = button('▶', () => move(1));
@@ -765,21 +736,46 @@
   stepper.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:10px';
 
   const total = add('div', { id: 'periodTotal' });
-  total.style.cssText = 'background:var(--card);border:2px solid var(--line);border-radius:16px;padding:10px;text-align:center;margin-bottom:12px';
-  $('kinds').before(row, stepper);
-  $('kinds').after(total);
+  sec.querySelector('h2').after(bar, periods, dates, stepper, total);
+
+  const box = (title, paise, colour) => {
+    const amount = add('b', { textContent: money(paise) });
+    amount.style.color = colour;
+    return add('div', {}, add('span', { className: 'mut', textContent: title }), amount);
+  };
+  const sum = (list, key) => list.filter(kinds[key][2]).reduce((t, x) => t + x.paise, 0);
 
   function show() {
-    const k = kind(), a = $('from').value, b = $('to').value;
+    const k = period(), a = $('from').value, b = $('to').value, list = inRange();
+    sec.dataset.kind = chosen;
+    [...bar.children].forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.kind === chosen)));
     views.forEach(([name, btn]) => { btn.className = name === k ? 'pri' : ''; btn.setAttribute('aria-pressed', String(name === k)); });
+    from.value = a; to.value = b;
     prev.hidden = next.hidden = !(k === 'week' || k === 'month');
     label.textContent = k === 'all' ? 'All time' : k === 'month' ? day(a).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
       : (a ? short(a) : 'Start') + ' – ' + (b ? short(b) : 'today');
-    const list = inRange();
-    const balance = list.reduce((t, x) => t + (x.type === 'revenue' ? x.paise : x.type === 'transfer' ? 0 : -x.paise), 0);
-    const big = add('b', { textContent: money(balance) });
-    big.style.cssText = 'display:block;font-size:24px;color:' + (balance < 0 ? '#d13b6f' : '#159365');
-    total.replaceChildren(add('span', { className: 'mut', textContent: 'Total: revenue − expense' }), big);
+
+    if (chosen === 'net') {
+      const revenue = sum(list, 'revenue'), expense = sum(list, 'expense');
+      total.replaceChildren(box('Total revenue', revenue, '#159365'), box('Total expense', expense, '#d13b6f'),
+        box('Net revenue (revenue − expense)', revenue - expense, revenue < expense ? '#d13b6f' : '#159365'));
+    } else {
+      const count = list.filter(kinds[chosen][2]).length;
+      const title = { revenue: 'Total revenue', expense: 'Total expense', transfer: 'Total payments' }[chosen];
+      total.replaceChildren(box(title + ' (' + count + (count === 1 ? ' entry)' : ' entries)'), sum(list, chosen), { revenue: '#159365', expense: '#d13b6f', transfer: '#6453b5' }[chosen]));
+    }
+
+    const body = $('list');
+    let shown = 0;
+    [...body.children].forEach(tr => {
+      const on = tr.classList.contains('k-' + chosen);
+      tr.hidden = !on;
+      if (on) shown++;
+    });
+    if (!shown) {
+      const td = add('td', { className: 'mut', colSpan: 5, textContent: 'No ' + (chosen === 'transfer' ? 'partner payments' : chosen) + ' in these dates.' });
+      body.replaceChildren(...[...body.children].filter(r => r.className && r.className !== 'none'), add('tr', { className: 'none' }, td));
+    }
   }
   const baseRender = render;
   render = function () { baseRender(); show(); };
