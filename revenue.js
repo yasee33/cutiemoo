@@ -249,3 +249,37 @@
   render = function () { baseRender(); chart(); sizeBars(); };
   render();
 })();
+
+// Dark / light button. Until someone taps it, the site follows the device setting.
+(() => {
+  const dark = [];
+  const find = rules => [...rules].forEach(r => {
+    if (r.media && /prefers-color-scheme:\s*dark/.test(r.media.mediaText)) dark.push([r, r.media.mediaText]);
+    else if (r.cssRules) find(r.cssRules);
+  });
+  [...document.styleSheets].forEach(s => { try { find(s.cssRules); } catch (_) {} });
+
+  const device = matchMedia('(prefers-color-scheme: dark)');
+  let saved = null;
+  try { saved = localStorage.getItem('theme'); } catch (_) {}
+
+  const btn = Object.assign(document.createElement('button'), { type: 'button', id: 'theme' });
+  btn.style.cssText = 'position:fixed;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:21;padding:10px 14px;font-weight:600;box-shadow:0 4px 14px #0004';
+  document.body.append(btn);
+  document.body.style.paddingBottom = '72px';
+
+  function show() {
+    const on = saved ? saved === 'dark' : device.matches;
+    dark.forEach(([r, original]) => { r.media.mediaText = saved ? (on ? 'all' : 'not all') : original; });
+    document.documentElement.style.colorScheme = on ? 'dark' : 'light';
+    btn.textContent = on ? '☀️ Light' : '🌙 Dark';
+    btn.setAttribute('aria-label', 'Switch to ' + (on ? 'light' : 'dark') + ' colours');
+  }
+  btn.onclick = () => {
+    saved = btn.textContent.includes('Dark') ? 'dark' : 'light';
+    try { localStorage.setItem('theme', saved); } catch (_) {}
+    show();
+  };
+  device.addEventListener('change', show);
+  show();
+})();
