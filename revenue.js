@@ -730,3 +730,58 @@
   render = function () { baseRender(); start(); };
   start();
 })();
+
+// Entries page: weekly or monthly view, with the total amount.
+(() => {
+  const add = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const week = d => { const s = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7); return [iso(s), iso(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6))]; };
+  const month = d => [iso(new Date(d.getFullYear(), d.getMonth(), 1)), iso(new Date(d.getFullYear(), d.getMonth() + 1, 0))];
+  const day = s => new Date(s + 'T00:00:00');
+  const short = s => day(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  function pick(range) { $('from').value = range ? range[0] : ''; $('to').value = range ? range[1] : ''; render(); }
+  // Which view do the chosen dates match?
+  function kind() {
+    const a = $('from').value, b = $('to').value;
+    if (!a && !b) return 'all';
+    for (const [name, range] of [['week', week], ['month', month]]) if (a && range(day(a)).join() === [a, b].join()) return name;
+    return 'custom';
+  }
+
+  const button = (text, click) => { const b = add('button', { type: 'button', textContent: text }); b.onclick = click; return b; };
+  const views = [['week', button('Weekly', () => pick(week(new Date())))], ['month', button('Monthly', () => pick(month(new Date())))], ['all', button('All', () => pick(null))]];
+  const row = add('div', {}, ...views.map(v => v[1]));
+  row.style.cssText = 'display:flex;gap:8px;margin-bottom:8px';
+  views.forEach(v => { v[1].style.flex = '1'; });
+
+  function move(step) {
+    const k = kind(), d = day($('from').value);
+    pick(k === 'week' ? week(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * step)) : month(new Date(d.getFullYear(), d.getMonth() + step, 1)));
+  }
+  const prev = button('◀', () => move(-1)), next = button('▶', () => move(1));
+  prev.setAttribute('aria-label', 'Earlier'); next.setAttribute('aria-label', 'Later');
+  const label = add('b', {});
+  label.style.cssText = 'flex:1;text-align:center';
+  const stepper = add('div', {}, prev, label, next);
+  stepper.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:10px';
+
+  const total = add('div', { id: 'periodTotal' });
+  total.style.cssText = 'background:var(--card);border:2px solid var(--line);border-radius:16px;padding:10px;text-align:center;margin-bottom:12px';
+  $('kinds').before(row, stepper);
+  $('kinds').after(total);
+
+  function show() {
+    const k = kind(), a = $('from').value, b = $('to').value;
+    views.forEach(([name, btn]) => { btn.className = name === k ? 'pri' : ''; btn.setAttribute('aria-pressed', String(name === k)); });
+    prev.hidden = next.hidden = !(k === 'week' || k === 'month');
+    label.textContent = k === 'all' ? 'All time' : k === 'month' ? day(a).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+      : (a ? short(a) : 'Start') + ' – ' + (b ? short(b) : 'today');
+    const list = inRange();
+    const balance = list.reduce((t, x) => t + (x.type === 'revenue' ? x.paise : x.type === 'transfer' ? 0 : -x.paise), 0);
+    const big = add('b', { textContent: money(balance) });
+    big.style.cssText = 'display:block;font-size:24px;color:' + (balance < 0 ? '#d13b6f' : '#159365');
+    total.replaceChildren(add('span', { className: 'mut', textContent: 'Total: revenue − expense' }), big);
+  }
+  const baseRender = render;
+  render = function () { baseRender(); show(); };
+  render();
+})();
