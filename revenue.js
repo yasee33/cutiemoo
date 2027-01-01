@@ -329,3 +329,130 @@
   setMode = function (m) { baseMode(m); show(); };
   show();
 })();
+
+// Assets: things the business owns. Filled from expenses marked "asset", plus items added by hand.
+(() => {
+  const add = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const isExpense = t => t === 'invest' || t === 'direct';
+
+  // "Is it an asset?" in Add expense.
+  const isAsset = add('select', {}, add('option', { value: 'no', textContent: 'No' }), add('option', { value: 'yes', textContent: 'Yes, add to Assets' }));
+  const isAssetL = add('label', {}, 'Is it an asset?', isAsset);
+  $('proofL').before(isAssetL);
+  const showChoice = () => { const on = mode === 'expense'; isAssetL.hidden = !on; isAssetL.style.display = on ? '' : 'none'; };
+
+  // Items added by hand are kept together in one record.
+  let manual = [], loaded = false, watching = false, editId = null;
+  const okItem = a => a && typeof a.id === 'string' && typeof a.name === 'string' && Number.isSafeInteger(a.paise) && typeof a.date === 'string';
+  const clean = list => Array.isArray(list) ? list.filter(okItem) : [];
+
+  const name = add('input', { maxLength: 60, required: true, placeholder: 'e.g. Sewing machine' });
+  const value = add('input', { type: 'number', min: 0.01, max: 100000000000, step: 0.01, required: true, inputMode: 'decimal' });
+  const date = add('input', { type: 'date', required: true, value: iso(new Date()) });
+  const note = add('input', { maxLength: 200, placeholder: 'optional' });
+  const saveBtn = add('button', { className: 'pri', textContent: 'Add asset' });
+  const cancel = add('button', { type: 'button', textContent: 'Cancel', hidden: true });
+  const form = add('form', { id: 'af', className: 'row' }, add('label', {}, 'Item name', name), add('label', {}, 'Value (₹)', value),
+    add('label', {}, 'Date', date), add('label', {}, 'Note', note), saveBtn, cancel);
+  const msg = add('div', { className: 'mut' });
+  msg.setAttribute('role', 'status');
+  const total = add('div', {});
+  total.style.cssText = 'font-size:20px;font-weight:700;margin:12px 0 6px';
+  const body = add('tbody', {});
+  const head = add('thead', {}, add('tr', {}, add('th', { textContent: 'Item' }), add('th', { className: 'num', textContent: 'Value' }), add('th', {})));
+  const card = add('section', { className: 'card', id: 'assetsCard' }, add('h2', { textContent: '📦 Assets' }),
+    add('div', { className: 'mut', textContent: 'Things the business owns (all dates). Items added here by hand do not change expense or profit totals.' }),
+    form, msg, total, add('div', { className: 'wrap' }, add('table', {}, head, body)));
+  $('f').closest('section').after(card);
+
+  const fromExpenses = () => items.filter(x => isExpense(x.type) && x.asset === true)
+    .map(x => ({ name: x.note ? x.cat + ' (' + x.note + ')' : x.cat, paise: x.paise, date: x.date, entry: x }));
+  const all = () => [...fromExpenses(), ...manual].sort((a, b) => b.date.localeCompare(a.date));
+  const sum = () => all().reduce((t, a) => t + a.paise, 0);
+
+  async function store(next) {
+    if (db) await db.doc('settings/assets').set({ list: next });
+    else localStorage.setItem('acctassets', JSON.stringify(next));
+    manual = next;
+    render();
+  }
+  function clearForm() { editId = null; name.value = value.value = note.value = ''; date.value = iso(new Date()); saveBtn.textContent = 'Add asset'; cancel.hidden = true; }
+  cancel.onclick = () => { clearForm(); msg.textContent = ''; };
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const paise = Math.round(Number(value.value) * 100), text = name.value.trim();
+    if (!ready || !loaded || !text || !(paise > 0)) { msg.textContent = 'Enter the item name and value. If you did, wait a moment and try again.'; return; }
+    const item = { id: editId || newId(), name: text, paise, date: date.value, note: note.value.trim() };
+    saveBtn.disabled = true;
+    try { await store([...manual.filter(a => a.id !== item.id), item]); clearForm(); msg.textContent = 'Saved.'; }
+    catch (_) { msg.textContent = 'Could not save. Please try again.'; }
+    saveBtn.disabled = false;
+  };
+
+  function row(a) {
+    const what = add('td', {}, a.name, add('div', { className: 'mut', textContent: a.date + ' · ' + (a.entry ? 'from expense' : 'added by hand') + (!a.entry && a.note ? ' · ' + a.note : '') }));
+    const act = add('td', {});
+    const editBtn = add('button', { type: 'button', className: 'sm', textContent: 'Edit' });
+    editBtn.onclick = () => {
+      if (a.entry) { edit(a.entry); return; }
+      editId = a.id; name.value = a.name; value.value = a.paise / 100; date.value = a.date; note.value = a.note || '';
+      saveBtn.textContent = 'Update asset'; cancel.hidden = false; form.scrollIntoView({ block: 'center' });
+    };
+    act.append(editBtn);
+    if (!a.entry && (!db || window.isAdmin)) {
+      const del = add('button', { type: 'button', className: 'sm', textContent: 'Remove' });
+      del.onclick = async () => {
+        if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Confirm remove?'; return; }
+        try { await store(manual.filter(x => x.id !== a.id)); if (editId === a.id) clearForm(); msg.textContent = 'Removed.'; }
+        catch (_) { msg.textContent = 'Could not remove.'; }
+      };
+      act.append(' ', del);
+    }
+    return add('tr', {}, what, add('td', { className: 'num', textContent: money(a.paise) }), act);
+  }
+
+  function load() {
+    if (watching || !ready) return;
+    watching = true;
+    if (!db) {
+      try { manual = clean(JSON.parse(localStorage.getItem('acctassets'))); } catch (_) {}
+      loaded = true;
+      return;
+    }
+    db.doc('settings/assets').onSnapshot(s => { manual = clean(s.exists ? s.data().list : []); loaded = true; render(); },
+      () => { msg.textContent = 'Could not load assets. Reload to try again.'; });
+  }
+
+  function draw() {
+    load();
+    const list = all();
+    total.textContent = 'Total asset value: ' + money(sum());
+    body.replaceChildren(...(list.length ? list.map(row) : [add('tr', {}, add('td', { className: 'mut', colSpan: 3, textContent: 'No assets yet.' }))]));
+    const stat = add('div', { className: 'stat' }, add('span', { className: 'mut', textContent: 'Total assets (all dates)' }), add('b', { textContent: money(sum()) }));
+    $('stats').append(stat);
+  }
+
+  const baseRender = render, baseMode = setMode, baseEdit = edit, baseReset = reset, basePut = put, baseCsv = csvText;
+  render = function () {
+    baseRender();
+    const list = inRange(), trs = $('list').children;
+    list.forEach((x, i) => { if (isExpense(x.type) && x.asset === true && trs[i]) trs[i].children[2].append(add('div', { className: 'mut', textContent: '📦 Asset' })); });
+    draw();
+  };
+  setMode = function (m) { baseMode(m); showChoice(); };
+  edit = function (x) { baseEdit(x); isAsset.value = x.asset === true ? 'yes' : 'no'; };
+  reset = function () { baseReset(); isAsset.value = 'no'; };
+  put = function (id, data) {
+    // "busy" means an expense name is being renamed: keep what the entry already has.
+    if (isExpense(data.type) && !busy) data = { ...data, asset: isAsset.value === 'yes' };
+    return basePut(id, data);
+  };
+  csvText = function () {
+    const q = v => { let s = String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    const out = [[], ['Assets (all dates)'], ['Date', 'Item', 'Value (INR)', 'Source'],
+      ...all().map(a => [a.date, a.name, (a.paise / 100).toFixed(2), a.entry ? 'From expense' : 'Added by hand']), ['', 'Total', (sum() / 100).toFixed(2), '']];
+    return baseCsv() + '\r\n' + out.map(r => r.map(q).join(',')).join('\r\n');
+  };
+
+  showChoice(); render();
+})();
