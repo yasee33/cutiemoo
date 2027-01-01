@@ -113,3 +113,69 @@
 
   clear(); labels(); render();
 })();
+
+// Dashboard: total report on top, with graphs.
+(() => {
+  const add = (tag, css, text) => { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; };
+  const sec = $('stats').closest('section');
+  sec.querySelector('h2').textContent = '📊 Dashboard';
+  document.querySelector('main section.card').before(sec);
+
+  const key = add('div', 'font-size:13px;margin:14px 0 4px');
+  key.append(add('span', 'color:#1f9d74;font-weight:700', '■ Revenue  '), add('span', 'color:#d9467a;font-weight:700', '■ Expense'));
+  const bars = add('div', 'display:flex;align-items:flex-end;gap:10px;overflow-x:auto;padding:4px 2px');
+  const info = add('div', 'font-size:13px;min-height:20px;margin-top:4px');
+  info.className = 'mut';
+  $('stats').after(key, bars, info);
+
+  function chart() {
+    const list = inRange().filter(x => x.type !== 'transfer');
+    const dates = list.map(x => x.date).sort();
+    const byDay = !dates.length || (new Date(dates[dates.length - 1]) - new Date(dates[0])) / 864e5 <= 31;
+    const map = new Map();
+    list.forEach(x => {
+      const k = byDay ? x.date : x.date.slice(0, 7);
+      const v = map.get(k) || [0, 0];
+      v[x.type === 'revenue' ? 0 : 1] += x.paise;
+      map.set(k, v);
+    });
+    const data = [...map].sort((a, b) => a[0].localeCompare(b[0])).slice(byDay ? -31 : -12);
+    const max = Math.max(1, ...data.flatMap(d => d[1]));
+    const label = k => new Date(k + (byDay ? '' : '-01') + 'T00:00:00').toLocaleDateString('en-IN', byDay ? { day: 'numeric', month: 'short' } : { month: 'short', year: '2-digit' });
+    info.textContent = data.length ? 'Tap a bar to see the amounts.' : 'No revenue or expense in this period.';
+    bars.replaceChildren(...data.map(([k, [rev, exp]]) => {
+      const col = add('button', 'border:0;background:none;padding:0;border-radius:6px;flex:0 0 auto;min-width:46px');
+      col.type = 'button';
+      const text = label(k) + ': revenue ' + money(rev) + ', expense ' + money(exp);
+      col.setAttribute('aria-label', text);
+      col.onclick = () => { info.textContent = text; };
+      const pair = add('div', 'display:flex;align-items:flex-end;justify-content:center;gap:3px;height:130px');
+      [[rev, '#1f9d74'], [exp, '#d9467a']].forEach(([v, c]) => {
+        const bar = add('div', 'width:16px;border-radius:5px 5px 0 0;background:' + c + ';height:' + (v ? Math.max(3, Math.round(v / max * 130)) : 0) + 'px');
+        bar.className = 'gbar';
+        pair.append(bar);
+      });
+      col.append(pair, add('div', 'font-size:11px;white-space:nowrap', label(k)));
+      return col;
+    }));
+  }
+
+  function sizeBars() {
+    const tables = sec.querySelectorAll('table');
+    const rows = [...tables[tables.length - 1].tBodies[0].rows];
+    const top = Math.max(1, ...rows.map(r => Number(r.cells[1].textContent)));
+    rows.forEach(r => {
+      const bar = add('div', 'height:9px;border-radius:6px;margin-top:3px;background:linear-gradient(90deg,#a82a6b,#ff9cc0);width:' + Number(r.cells[1].textContent) / top * 100 + '%');
+      bar.className = 'gline';
+      r.cells[0].style.width = '70%';
+      r.cells[0].append(bar);
+    });
+  }
+
+  const style = add('style', null, '.gbar{animation:grow .7s ease-out;transform-origin:bottom}.gline{animation:widen .7s ease-out;transform-origin:left}@keyframes grow{from{transform:scaleY(0)}}@keyframes widen{from{transform:scaleX(0)}}@media(prefers-reduced-motion:reduce){.gbar,.gline{animation:none}}');
+  document.head.append(style);
+
+  const baseRender = render;
+  render = function () { baseRender(); chart(); sizeBars(); };
+  render();
+})();
