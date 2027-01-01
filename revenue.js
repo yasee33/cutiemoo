@@ -6,12 +6,16 @@
   const order = add('input', { id: 'orderId', maxLength: 40, placeholder: 'optional' });
   const orderL = add('label', {}, 'Order ID', order);
   const rows = add('div', {});
-  const more = add('button', { type: 'button', className: 'sm', textContent: '+ Add another size' });
-  const sizeL = add('div', {}, add('div', { className: 'mut', textContent: 'Dress size sold and pieces' }), rows, more);
+  const more = add('button', { type: 'button', className: 'sm', textContent: '+ Add another dress' });
+  const sizeL = add('div', {}, add('div', { className: 'mut', textContent: 'Dress sold: name, size and pieces' }), rows, more);
   sizeL.style.flexBasis = '100%';
   $('proofL').before(orderL, sizeL);
 
-  function sizeRow(size, qty) {
+  function sizeRow(size, qty, dress) {
+    const name = add('input', { type: 'text', maxLength: 60, placeholder: 'Dress name', value: dress || '' });
+    name.setAttribute('aria-label', 'Dress name');
+    name.setAttribute('list', 'dresses');
+    name.style.gridColumn = '1 / -1';
     const sel = add('select', {}, add('option', { value: '', textContent: 'Choose size' }),
       ...SIZES.map(s => add('option', { value: s, textContent: s })));
     sel.value = size || '';
@@ -19,7 +23,7 @@
     const num = add('input', { type: 'number', min: 1, max: 999, step: 1, value: qty || 1 });
     num.setAttribute('aria-label', 'Pieces');
     const del = add('button', { type: 'button', className: 'sm', textContent: '✕' });
-    const row = add('div', {}, sel, num, del);
+    const row = add('div', {}, name, sel, num, del);
     row.style.cssText = 'display:grid;grid-template-columns:1fr 80px auto;gap:8px;margin:6px 0';
     del.onclick = () => { if (rows.children.length > 1) row.remove(); };
     rows.append(row);
@@ -30,13 +34,14 @@
   function sync() {
     const on = mode === 'revenue';
     for (const e of [orderL, sizeL]) { e.hidden = !on; e.style.display = on ? '' : 'none'; }
-    for (const e of rows.querySelectorAll('select,input')) { e.disabled = !on; e.required = on; }
+    for (const e of rows.querySelectorAll('select,input')) { e.disabled = !on; e.required = on && e.type !== 'text'; }
   }
   const clear = () => { order.value = ''; rows.replaceChildren(); sizeRow(); };
-  const readSizes = () => [...rows.children].map(r => ({ size: r.querySelector('select').value, qty: Number(r.querySelector('input').value) }))
+  const readSizes = () => [...rows.children].map(r => ({ size: r.querySelector('select').value, qty: Number(r.querySelector('input[type=number]').value),
+    name: r.querySelector('input[type=text]').value.trim() }))
     .filter(s => s.size && s.qty > 0);
   const sizesOf = x => Array.isArray(x.sizes) ? x.sizes.filter(s => s && typeof s.size === 'string' && s.qty > 0) : [];
-  const sizeText = x => sizesOf(x).map(s => s.size + ' × ' + s.qty).join(', ');
+  const sizeText = x => sizesOf(x).map(s => (s.name ? s.name + ' ' : '') + s.size + ' × ' + s.qty).join(', ');
 
   // Best-selling sizes for the dates chosen in the report.
   function sizeTotals() {
@@ -53,7 +58,29 @@
   box.style.marginTop = '14px';
   $('stats').closest('section').append(box);
 
+  // Best-selling dress names for the same dates.
+  function dressTotals() {
+    const map = new Map();
+    inRange().filter(x => x.type === 'revenue').forEach(x => sizesOf(x).forEach(s => {
+      if (!s.name) return;
+      const k = s.name.toLowerCase(), v = map.get(k) || [s.name, 0];
+      v[1] += s.qty;
+      map.set(k, v);
+    }));
+    return [...map.values()].sort((a, b) => b[1] - a[1]);
+  }
+  const dressList = add('div', {});
+  const names = add('datalist', { id: 'dresses' });
+  box.append(add('h2', { textContent: 'Best-selling dresses' }), dressList, names);
+  box.children[box.children.length - 3].style.marginTop = '14px';
+
   function report() {
+    const d = dressTotals();
+    dressList.replaceChildren(...(d.length ? d.map(([n, q], i) => add('div', { textContent: (i + 1) + '. ' + n + ': ' + q + ' pieces' }))
+      : [add('div', { className: 'mut', textContent: 'No dress names in this period.' })]));
+    const used = new Map();
+    items.forEach(x => sizesOf(x).forEach(s => { if (s.name) used.set(s.name.toLowerCase(), s.name); }));
+    names.replaceChildren(...[...used.values()].map(v => add('option', { value: v })));
     const t = sizeTotals();
     const top = t.length ? t.filter(s => s[1] === t[0][1]).map(s => s[0]).join(', ') : '';
     best.textContent = t.length ? '🏆 Most sold: ' + top + ' (' + t[0][1] + ' pieces)' : 'No sizes sold in this period.';
@@ -77,7 +104,7 @@
       if (x.type !== 'revenue' || !trs[i]) return;
       const cell = trs[i].children[2];
       if (x.orderId) cell.append(add('div', { className: 'mut', textContent: 'Order ' + x.orderId }));
-      if (sizeText(x)) cell.append(add('div', { className: 'mut', textContent: 'Size ' + sizeText(x) }));
+      if (sizeText(x)) cell.append(add('div', { className: 'mut', textContent: 'Sold: ' + sizeText(x) }));
     });
     report();
   };
@@ -96,7 +123,7 @@
     order.value = x.orderId || '';
     rows.replaceChildren();
     const s = sizesOf(x);
-    if (s.length) s.forEach(v => sizeRow(v.size, v.qty)); else sizeRow();
+    if (s.length) s.forEach(v => sizeRow(v.size, v.qty, v.name)); else sizeRow();
   };
   reset = function () { baseReset(); clear(); labels(); };
   put = function (id, data) {
@@ -105,7 +132,7 @@
   };
   csvText = function () {
     const q = v => { let s = String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-    const out = [[], ['Best-selling sizes'], ['Size', 'Pieces'], ...sizeTotals(), [], ['Date', 'Order ID', 'Sizes', 'Amount (INR)'],
+    const out = [[], ['Best-selling sizes'], ['Size', 'Pieces'], ...sizeTotals(), [], ['Best-selling dresses'], ['Dress', 'Pieces'], ...dressTotals(), [], ['Date', 'Order ID', 'Items', 'Amount (INR)'],
       ...inRange().filter(x => x.type === 'revenue').map(x => [x.date, x.orderId || '', sizeText(x), (x.paise / 100).toFixed(2)])];
     return baseCsv() + '\r\n' + out.map(r => r.map(q).join(',')).join('\r\n');
   };
