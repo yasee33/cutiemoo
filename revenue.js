@@ -283,3 +283,49 @@
   device.addEventListener('change', show);
   show();
 })();
+
+// Graph animations: bars rise one by one with a bounce, then shine. They replay when scrolled into view.
+(() => {
+  const sec = $('stats').closest('section');
+  const bars = $('stats').nextElementSibling.nextElementSibling;
+  const table = [...sec.querySelectorAll('table')].pop();
+  const css = document.createElement('style');
+  css.textContent = `
+    .gbar,.gline{animation:none}
+    .gplay .gbar{background-image:linear-gradient(transparent 30%,#fff9 50%,transparent 70%)!important;background-size:100% 300%;
+      animation:rise .9s cubic-bezier(.34,1.56,.64,1) var(--d) backwards,shine 2.6s linear calc(var(--d) + .9s) infinite}
+    .gline{position:relative;overflow:hidden}
+    .gplay .gline{animation:widen 1s cubic-bezier(.34,1.4,.64,1) var(--d) backwards}
+    .gplay .gline::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fffb,transparent);transform:translateX(-100%);animation:sweep 2.4s ease-in-out calc(var(--d) + 1s) infinite}
+    .gplay button>div:last-child{animation:pop .5s ease-out var(--d) backwards}
+    button:hover>div>.gbar{filter:brightness(1.15)}
+    button:active>div{transform:scale(1.12);transform-origin:bottom}
+    button>div{transition:transform .2s}
+    @keyframes rise{from{transform:scaleY(0)}}
+    @keyframes shine{from{background-position:0 100%}to{background-position:0 0}}
+    @keyframes sweep{60%,100%{transform:translateX(100%)}}
+    @keyframes pop{from{opacity:0;transform:translateY(8px)}}
+    @media(prefers-reduced-motion:reduce){.gplay .gbar,.gplay .gline,.gplay .gline::after,.gplay button>div:last-child{animation:none}}`;
+  document.head.append(css);
+
+  function stagger() {
+    [...bars.children].forEach((col, i) => col.style.setProperty('--d', Math.min(i * 0.08, 1.2) + 's'));
+    [...table.tBodies[0].rows].forEach((r, i) => r.style.setProperty('--d', i * 0.12 + 's'));
+  }
+  const seen = new IntersectionObserver(list => list.forEach(e => e.target.classList.toggle('gplay', e.isIntersecting)));
+  seen.observe(bars);
+  seen.observe(table);
+
+  const baseRender = render;
+  render = function () { baseRender(); stagger(); };
+  render();
+})();
+
+// "Edit expense names" belongs to Add expense only.
+(() => {
+  const box = $('nf').closest('details');
+  const show = () => { box.hidden = mode !== 'expense'; };
+  const baseMode = setMode;
+  setMode = function (m) { baseMode(m); show(); };
+  show();
+})();
