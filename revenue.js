@@ -1,25 +1,42 @@
 // Revenue add-on: order ID, dress sizes sold, and a best-selling size report.
 (() => {
-  const SIZES = ['Newborn','0-3 M','3-6 M','6-9 M','9-12 M','12-18 M','18-24 M','2-3 Y','3-4 Y','4-5 Y'];
+  const SIZES = ['Newborn','0-3 M','3-6 M','6-9 M','9-12 M','12-18 M','18-24 M','2-3 Y','3-4 Y','4-5 Y','Free size'];
+  const MODES = ['UPI','Bank transfer','Cash','COD (cash on delivery)','Direct','Other'];
   const add = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
   const order = add('input', { id: 'orderId', maxLength: 40, placeholder: 'optional' });
   const orderL = add('label', {}, 'Order ID', order);
   const rows = add('div', {});
-  const more = add('button', { type: 'button', className: 'sm', textContent: '+ Add another dress' });
-  const sizeL = add('div', {}, add('div', { className: 'mut', textContent: 'Dress sold: name, size and pieces' }), rows, more);
+  const more = add('button', { type: 'button', className: 'sm', textContent: '+ Add another product' });
+  const sizeL = add('div', {}, add('div', { className: 'mut', textContent: 'Product sold: name, size and pieces' }), rows, more);
   sizeL.style.flexBasis = '100%';
-  $('proofL').before(orderL, sizeL);
+  const pay = add('select', {}, add('option', { value: '', textContent: 'Choose' }), ...MODES.map(m => add('option', { value: m, textContent: m })));
+  const payL = add('label', {}, 'How the client paid', pay);
+  const recv = add('select', {});
+  const recvL = add('label', {}, 'Money received by (bank account)', recv);
+  $('proofL').before(orderL, payL, recvL, sizeL);
+
+  // "p0".."p3" are the partners; "company" is for the company account.
+  const recvName = v => v === 'company' ? 'Company account' : /^p[0-3]$/.test(v) ? pname(Number(v[1])) + "'s account" : '';
+  function fillRecv(value) {
+    const v = value === undefined ? recv.value : value;
+    recv.replaceChildren(add('option', { value: '', textContent: 'Choose' }),
+      ...['p0', 'p1', 'p2', 'p3', 'company'].map(k => add('option', { value: k, textContent: recvName(k) })));
+    recv.value = v;
+  }
+  // Cash and COD may not go to a bank, so the account is optional for them.
+  const needBank = () => mode === 'revenue' && ['UPI', 'Bank transfer', 'Direct'].includes(pay.value);
+  pay.onchange = () => { recv.required = needBank(); };
 
   function sizeRow(size, qty, dress) {
-    const name = add('input', { type: 'text', maxLength: 60, placeholder: 'Dress name', value: dress || '' });
-    name.setAttribute('aria-label', 'Dress name');
+    const name = add('input', { type: 'text', maxLength: 60, placeholder: 'Product name', value: dress || '' });
+    name.setAttribute('aria-label', 'Product name');
     name.setAttribute('list', 'dresses');
     name.style.gridColumn = '1 / -1';
     const sel = add('select', {}, add('option', { value: '', textContent: 'Choose size' }),
       ...SIZES.map(s => add('option', { value: s, textContent: s })));
     sel.value = size || '';
-    sel.setAttribute('aria-label', 'Dress size');
+    sel.setAttribute('aria-label', 'Size');
     const num = add('input', { type: 'number', min: 1, max: 999, step: 1, value: qty || 1 });
     num.setAttribute('aria-label', 'Pieces');
     const del = add('button', { type: 'button', className: 'sm', textContent: '✕' });
@@ -33,15 +50,27 @@
 
   function sync() {
     const on = mode === 'revenue';
-    for (const e of [orderL, sizeL]) { e.hidden = !on; e.style.display = on ? '' : 'none'; }
+    for (const e of [orderL, payL, recvL, sizeL]) { e.hidden = !on; e.style.display = on ? '' : 'none'; }
+    pay.disabled = recv.disabled = !on;
+    pay.required = on;
+    recv.required = needBank();
     for (const e of rows.querySelectorAll('select,input')) { e.disabled = !on; e.required = on && e.type !== 'text'; }
   }
-  const clear = () => { order.value = ''; rows.replaceChildren(); sizeRow(); };
+  const clear = () => { order.value = ''; pay.value = ''; fillRecv(''); rows.replaceChildren(); sizeRow(); };
   const readSizes = () => [...rows.children].map(r => ({ size: r.querySelector('select').value, qty: Number(r.querySelector('input[type=number]').value),
     name: r.querySelector('input[type=text]').value.trim() }))
     .filter(s => s.size && s.qty > 0);
   const sizesOf = x => Array.isArray(x.sizes) ? x.sizes.filter(s => s && typeof s.size === 'string' && s.qty > 0) : [];
   const sizeText = x => sizesOf(x).map(s => (s.name ? s.name + ' ' : '') + s.size + ' × ' + s.qty).join(', ');
+
+  // Money received, grouped by payment method or by account.
+  function moneyBy(label) {
+    const map = new Map();
+    inRange().filter(x => x.type === 'revenue').forEach(x => map.set(label(x), (map.get(label(x)) || 0) + x.paise));
+    return [...map].sort((a, b) => b[1] - a[1]);
+  }
+  const byMode = () => moneyBy(x => x.payMode || 'Not set');
+  const byRecv = () => moneyBy(x => recvName(x.recv) || 'Not set');
 
   // Best-selling sizes for the dates chosen in the report.
   function sizeTotals() {
@@ -56,6 +85,8 @@
   const head = add('thead', {}, add('tr', {}, add('th', { textContent: 'Size' }), add('th', { className: 'num', textContent: 'Pieces sold' })));
   const box = add('div', {}, add('h2', { textContent: 'Best-selling sizes' }), best, add('table', {}, head, body));
   box.style.marginTop = '14px';
+  const modeList = add('div', {}), recvList = add('div', {});
+  box.append(add('h2', { textContent: 'Money by payment method' }), modeList, add('h2', { textContent: 'Money received by account' }), recvList);
   $('stats').closest('section').append(box);
 
   // Best-selling dress names for the same dates.
@@ -71,16 +102,19 @@
   }
   const dressList = add('div', {});
   const names = add('datalist', { id: 'dresses' });
-  box.append(add('h2', { textContent: 'Best-selling dresses' }), dressList, names);
-  box.children[box.children.length - 3].style.marginTop = '14px';
+  box.append(add('h2', { textContent: 'Best-selling products' }), dressList, names);
+  box.querySelectorAll('h2').forEach((h, i) => { if (i) h.style.marginTop = '14px'; });
 
   function report() {
     const d = dressTotals();
     dressList.replaceChildren(...(d.length ? d.map(([n, q], i) => add('div', { textContent: (i + 1) + '. ' + n + ': ' + q + ' pieces' }))
-      : [add('div', { className: 'mut', textContent: 'No dress names in this period.' })]));
+      : [add('div', { className: 'mut', textContent: 'No product names in this period.' })]));
     const used = new Map();
     items.forEach(x => sizesOf(x).forEach(s => { if (s.name) used.set(s.name.toLowerCase(), s.name); }));
     names.replaceChildren(...[...used.values()].map(v => add('option', { value: v })));
+    for (const [target, list] of [[modeList, byMode()], [recvList, byRecv()]])
+      target.replaceChildren(...(list.length ? list.map(([n, p]) => add('div', { textContent: n + ': ' + money(p) }))
+        : [add('div', { className: 'mut', textContent: 'No revenue in this period.' })]));
     const t = sizeTotals();
     const top = t.length ? t.filter(s => s[1] === t[0][1]).map(s => s[0]).join(', ') : '';
     best.textContent = t.length ? '🏆 Most sold: ' + top + ' (' + t[0][1] + ' pieces)' : 'No sizes sold in this period.';
@@ -99,11 +133,14 @@
   const baseRender = render, baseMode = setMode, baseEdit = edit, baseReset = reset, basePut = put, baseCsv = csvText;
   render = function () {
     baseRender();
+    fillRecv();
     const list = inRange(), trs = $('list').children;
     list.forEach((x, i) => {
       if (x.type !== 'revenue' || !trs[i]) return;
       const cell = trs[i].children[2];
       if (x.orderId) cell.append(add('div', { className: 'mut', textContent: 'Order ' + x.orderId }));
+      const paid = [x.payMode, recvName(x.recv)].filter(Boolean).join(' → ');
+      if (paid) cell.append(add('div', { className: 'mut', textContent: 'Paid: ' + paid }));
       if (sizeText(x)) cell.append(add('div', { className: 'mut', textContent: 'Sold: ' + sizeText(x) }));
     });
     report();
@@ -121,19 +158,25 @@
   edit = function (x) {
     baseEdit(x);
     order.value = x.orderId || '';
+    pay.value = x.payMode || '';
+    fillRecv(x.recv || '');
+    recv.required = needBank();
     rows.replaceChildren();
     const s = sizesOf(x);
     if (s.length) s.forEach(v => sizeRow(v.size, v.qty, v.name)); else sizeRow();
   };
   reset = function () { baseReset(); clear(); labels(); };
   put = function (id, data) {
-    if (data.type === 'revenue') data = { ...data, orderId: order.value.trim(), sizes: readSizes() };
+    if (data.type === 'revenue') data = { ...data, orderId: order.value.trim(), payMode: pay.value, recv: recv.value, sizes: readSizes() };
     return basePut(id, data);
   };
   csvText = function () {
     const q = v => { let s = String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-    const out = [[], ['Best-selling sizes'], ['Size', 'Pieces'], ...sizeTotals(), [], ['Best-selling dresses'], ['Dress', 'Pieces'], ...dressTotals(), [], ['Date', 'Order ID', 'Items', 'Amount (INR)'],
-      ...inRange().filter(x => x.type === 'revenue').map(x => [x.date, x.orderId || '', sizeText(x), (x.paise / 100).toFixed(2)])];
+    const out = [[], ['Best-selling sizes'], ['Size', 'Pieces'], ...sizeTotals(), [], ['Best-selling products'], ['Product', 'Pieces'], ...dressTotals(), [],
+      ['Money by payment method'], ['Method', 'Amount (INR)'], ...byMode().map(([n, p]) => [n, (p / 100).toFixed(2)]), [],
+      ['Money received by account'], ['Account', 'Amount (INR)'], ...byRecv().map(([n, p]) => [n, (p / 100).toFixed(2)]), [],
+      ['Date', 'Order ID', 'Items', 'Paid by', 'Received by', 'Amount (INR)'],
+      ...inRange().filter(x => x.type === 'revenue').map(x => [x.date, x.orderId || '', sizeText(x), x.payMode || '', recvName(x.recv), (x.paise / 100).toFixed(2)])];
     return baseCsv() + '\r\n' + out.map(r => r.map(q).join(',')).join('\r\n');
   };
   $('from').onchange = $('to').onchange = () => render();
