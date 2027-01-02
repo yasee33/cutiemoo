@@ -895,3 +895,105 @@
   render = function () { baseRender(); check(); };
   check();
 })();
+
+// Add expense: split one bill equally between the partners who paid.
+(() => {
+  const tick = el('input');
+  tick.type = 'checkbox';
+  tick.id = 'split';
+  const main = el('label');
+  main.id = 'splitL';
+  main.style.cssText = 'flex-basis:100%;flex-direction:row;align-items:center;gap:8px';
+  tick.style.width = 'auto';
+  main.append(tick, 'Split this bill between partners');
+  const who = el('div');
+  who.id = 'splitWho';
+  who.style.cssText = 'flex-basis:100%;display:flex;flex-wrap:wrap;gap:12px';
+  const info = el('div', null, 'mut');
+  info.id = 'splitInfo';
+  info.style.flexBasis = '100%';
+  $('proofL').before(main, who, info);
+
+  const picks = [0, 1, 2, 3].map(i => {
+    const box = el('input'), name = el('span'), label = el('label');
+    box.type = 'checkbox';
+    box.checked = true;
+    box.value = i;
+    box.style.width = 'auto';
+    label.style.cssText = 'flex:0 0 auto;flex-direction:row;align-items:center;gap:6px';
+    label.append(box, name);
+    who.append(label);
+    box.onchange = () => sync();
+    return { box, name };
+  });
+
+  const allowed = () => mode === 'expense' && $('kind').value === 'invest' && !editing;
+  const splitting = () => allowed() && tick.checked;
+  const chosen = () => picks.filter(p => p.box.checked).map(p => Number(p.box.value));
+  // Any left-over paise go one each to the first partners, so the shares add up to the bill.
+  const shares = (total, n) => Array.from({ length: n }, (_, k) => Math.floor(total / n) + (k < total % n ? 1 : 0));
+  const show = (e, on) => { e.hidden = !on; e.style.display = on ? (e === info ? 'block' : 'flex') : 'none'; };
+
+  function sync() {
+    const on = splitting();
+    show(main, allowed());
+    show(who, on);
+    show(info, on);
+    picks.forEach((p, i) => { p.name.textContent = pname(i); });
+    $('amt').parentElement.firstChild.textContent = on ? 'Total bill (₹)' : 'Amount (₹)';
+    const byOn = mode === 'transfer' || (mode === 'expense' && $('kind').value === 'invest' && !on);
+    $('byL').hidden = !byOn;
+    $('byL').style.display = byOn ? '' : 'none';
+    $('by').required = byOn;
+    if (!on) return;
+    const list = chosen(), total = Math.round(Number($('amt').value) * 100);
+    info.textContent = !list.length ? 'Tick the partners who paid.'
+      : total >= list.length ? shares(total, list.length).map((p, k) => pname(list[k]) + ' ' + money(p)).join(' · ')
+      : 'Enter the total bill to see each share.';
+  }
+  const clear = () => { tick.checked = false; picks.forEach(p => { p.box.checked = true; }); };
+  tick.onchange = sync;
+  $('amt').addEventListener('input', sync);
+
+  // Shares already saved from this form, so pressing Save again does not add them twice.
+  let done = new Set(), doneFor = '';
+  const single = $('f').onsubmit;
+  $('f').onsubmit = async ev => {
+    if (!splitting()) return single(ev);
+    ev.preventDefault();
+    const total = Math.round(Number($('amt').value) * 100), cat = $('cat').value.trim(), list = chosen();
+    if (!ready || !cat || list.length < 2 || !(total >= list.length)) { say('Enter the total bill and expense name, and tick at least two partners.', 1); return; }
+    const form = [$('date').value, total, cat, list.join()].join('|');
+    if (form !== doneFor) { done = new Set(); doneFor = form; }
+    const amounts = shares(total, list.length), file = assets && $('proof').files[0];
+    const note = $('note').value.trim();
+    $('save').disabled = true;
+    let added = null;
+    try {
+      for (let k = 0; k < list.length; k++) {
+        if (done.has(list[k])) continue;
+        const data = { type: 'invest', date: $('date').value, paise: amounts[k], cat, note, by: list[k] };
+        // Each share keeps its own copy of the proof, so deleting one share leaves the others' proof.
+        if (file) { say('Uploading proof…'); const u = await assets.upload(file); added = u.id; data.proof = u.id; data.proofType = u.contentType; }
+        await put(newId(), data);
+        added = null;
+        done.add(list[k]);
+      }
+      done = new Set();
+      doneFor = '';
+      reset();
+      say('Saved ' + list.length + ' shares of ' + money(total) + '.');
+    } catch (_) {
+      if (added) dropProof(added);
+      const saved = list.filter(i => done.has(i)).map(pname);
+      say((saved.length ? 'Saved only for ' + saved.join(', ') + '. Press Save again to add the rest.' : 'Could not save. Your entry is still in the form.'), 1);
+    }
+    $('save').disabled = false;
+  };
+
+  const baseRender = render, baseMode = setMode, baseReset = reset;
+  render = function () { baseRender(); sync(); };
+  setMode = function (m) { baseMode(m); sync(); };
+  reset = function () { baseReset(); clear(); sync(); };
+  sync();
+})();
