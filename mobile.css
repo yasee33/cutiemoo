@@ -101,3 +101,4 @@ main nav button.pri{background:var(--acc);color:var(--on)}
 }
 @media(min-width:601px){.stats{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.stat b{font-size:20px}}
 #entriesCard#entriesCard[data-kind]{background:var(--card);border-color:var(--line)}
+@media(max-width:859px){main nav{padding-left:3px!important;padding-right:3px!important}main nav button{font-size:10px;overflow-wrap:normal;padding:6px 0!important}}
