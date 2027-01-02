@@ -1272,7 +1272,7 @@
     try {
       if (db) await api('docs', { method: 'POST', body: JSON.stringify({ path: 'stock/' + id, data }) });
       else localStorage.setItem('acctstock', JSON.stringify([...local(), { ...data, id }]));
-      qty.value = ''; size.value = '';
+      name.value = ''; cost.value = ''; qty.value = ''; size.value = '';
       msg.textContent = 'Saved ' + n + ' × ' + product + ' ' + data.size + '.';
       await load();
     } catch (_) { msg.textContent = 'Could not save. Please try again.'; }
