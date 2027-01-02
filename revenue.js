@@ -1231,6 +1231,12 @@
     // The same two totals on the Dashboard. They are today's stock, whatever dates are chosen there.
     dashBoxes.replaceChildren(stat('Stock pieces (today)', String(list.reduce((t, r) => t + Math.max(0, r.left), 0))),
       stat('Stock amount (at cost)', money(list.reduce((t, r) => t + r.value, 0))));
+    // Warn on the Dashboard about dresses that are finished or almost finished.
+    const low = list.filter(r => r.left <= LOW).sort((a, b) => a.left - b.left);
+    lowBox.hidden = !low.length;
+    lowBox.replaceChildren(el('b', '⚠️ Low stock: buy again soon'),
+      ...low.slice(0, 10).map(r => el('div', r.name + ' ' + r.size + ': ' + (r.left <= 0 ? 'finished' : 'only ' + r.left + ' left'))));
+    if (low.length > 10) lowBox.append(el('div', 'and ' + (low.length - 10) + ' more in the Stock tab', 'mut'));
     showProfits();
     showPreview();
     const find = search.value.trim().toLowerCase();
@@ -1322,7 +1328,11 @@
   const dashStock = el('div');
   dashStock.id = 'dashStock';
   dashStock.style.cssText = 'margin:16px 0;padding:12px;border:1px dashed var(--line);border-radius:12px;background:var(--bg)';
-  dashStock.append(el('h2', '👗 Stock'), dashBoxes);
+  const lowBox = el('div');
+  lowBox.id = 'lowStock';
+  lowBox.hidden = true;
+  lowBox.style.cssText = 'border:1px solid #d98a1f;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:13px';
+  dashStock.append(el('h2', '👗 Stock'), dashBoxes, lowBox);
   $('stats').after(dashStock);
 
   // Load the stock once after sign-in, so the Dashboard has it without opening the Stock page.
