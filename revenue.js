@@ -1511,6 +1511,11 @@
           state.append(got);
         }
       }
+      const bill = el('button', '🧾 Bill', 'sm');
+      bill.type = 'button';
+      bill.style.marginTop = '6px';
+      bill.onclick = () => showBill(x);
+      state.append(el('div'), bill);
       const tr = el('tr');
       tr.append(who, what, state);
       return tr;
@@ -1543,6 +1548,49 @@
     }));
     if (!list.length) { const td = el('td', 'No customers yet.', 'mut'); td.colSpan = 3; const tr = el('tr'); tr.append(td); people.b.append(tr); }
   }
+  // A bill for one order, to print or save as PDF. The sale keeps one total, so there are no prices per piece.
+  const sheet = el('div');
+  sheet.id = 'billView';
+  sheet.hidden = true;
+  const billCss = el('style', '#billView{position:fixed;inset:0;z-index:100;overflow:auto;background:rgba(0,0,0,.55);padding:16px}#billView[hidden]{display:none}' +
+    '#billPaper{max-width:520px;margin:0 auto;background:#fff;color:#111;border-radius:10px;padding:24px;font-size:14px}#billPaper *{color:#111!important;background:transparent!important}' +
+    '#billPaper table{width:100%;border-collapse:collapse;margin:14px 0}#billPaper th,#billPaper td{border-bottom:1px solid #ccc;padding:7px 4px;text-align:left;white-space:normal}' +
+    '#billPaper .end{text-align:right}#billActions{max-width:520px;margin:10px auto;display:flex;gap:8px}#billActions button{flex:1}' +
+    '@media print{body>*:not(#billView){display:none!important}#billView{position:static;background:#fff;padding:0;overflow:visible}#billActions{display:none}body{background:#fff!important;padding:0!important}}');
+  document.head.append(billCss);
+  const paper = el('div');
+  paper.id = 'billPaper';
+  const print = el('button', 'Print / Save as PDF', 'pri');
+  print.type = 'button';
+  print.onclick = () => window.print();
+  const close = el('button', 'Close');
+  close.type = 'button';
+  close.onclick = () => { sheet.hidden = true; };
+  const actions = el('div');
+  actions.id = 'billActions';
+  actions.append(print, close);
+  sheet.append(paper, actions);
+  document.body.append(sheet);
+
+  function showBill(x) {
+    const number = x.orderId || 'CM-' + String(x.date).replace(/-/g, '') + '-' + String(x.id).slice(-4).toUpperCase();
+    const lines = Array.isArray(x.sizes) && x.sizes.length ? x.sizes : [{ name: x.cat, size: '', qty: 1 }];
+    const t = el('table'), head = el('tr'), body = el('tbody'), top = el('thead');
+    head.append(el('th', 'Item'), el('th', 'Size'), el('th', 'Pieces', 'end'));
+    top.append(head);
+    lines.forEach(s => { const r = el('tr'); r.append(el('td', s.name || 'Dress'), el('td', s.size || '–'), el('td', String(s.qty), 'end')); body.append(r); });
+    t.append(top, body);
+    const total = el('h2', 'Total: ' + money(x.paise));
+    total.style.textAlign = 'right';
+    const paid = codDue(x) ? 'Cash on delivery: to be paid' : x.payMode === COD ? 'Cash on delivery: paid' : x.payMode ? 'Paid by ' + x.payMode : '';
+    paper.replaceChildren(el('h2', '🎀 Cutiemoo'), el('div', 'Bill no: ' + number), el('div', 'Date: ' + String(x.date).split('-').reverse().join('-')),
+      el('p', 'Bill to: ' + [x.cust || 'Customer', x.phone, x.place, x.pin].filter(Boolean).join(', ')), t, total);
+    if (paid) paper.append(el('div', paid));
+    paper.append(el('p', 'Thank you for shopping with Cutiemoo!'));
+    sheet.hidden = false;
+    sheet.scrollTop = 0;
+  }
+
   filter.onchange = draw;
   search.oninput = draw;
   render = function () { baseRender(); draw(); };
