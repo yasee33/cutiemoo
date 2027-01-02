@@ -59,3 +59,45 @@ button.pri,button.on{background-image:linear-gradient(110deg,var(--acc) 30%,var(
 @keyframes wiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-2deg)}75%{transform:rotate(2deg)}}
 @keyframes shine{from{background-position:100% 0}to{background-position:-150% 0}}
 @keyframes beat{0%,100%{transform:scale(1)}50%{transform:scale(1.02)}}
+
+/* ===== Clean CRM layout ===== */
+:root{--bg:#f5f6fa;--card:#fff;--ink:#1f2433;--mut:#667085;--line:#e6e8ef;--acc:#b82e66;--acc2:#c93d75;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#12141b;--card:#1b1e27;--ink:#eef0f6;--mut:#9aa3b5;--line:#2c303d;--acc:#ff8fb8;--acc2:#ffa3c4;--on:#3a0a22}}
+body{background:var(--bg)}
+/* calm header in place of the big illustration */
+.hero{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;text-align:left;padding:14px 16px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--ink);animation:none}
+.hero>div[aria-hidden],.hero::before,.hero::after{display:none}
+.hero h1{margin:0;font-size:20px;animation:none}.tag{color:var(--mut);font-size:13px;font-weight:500;animation:none}
+#who{font-size:13px;animation:none}h2{color:var(--ink);font-size:17px;animation:none}
+.card{box-shadow:0 1px 3px #10182810;border-radius:14px;border:1px solid var(--line)}
+button{border-radius:10px}
+button.pri,button.on{background:var(--acc);background-image:none;box-shadow:none;animation:none}
+button.pri:hover{transform:none;filter:brightness(1.07)}
+#save:not(:disabled),#chips button{animation:none}
+input,select{border-radius:10px}
+.stats{gap:10px}
+.stat,.stat:nth-child(n){background:var(--card);color:var(--ink);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px}
+.stat .mut{color:var(--mut)}.stat b.bad{color:#d92d20}
+.stat:nth-child(2){border-left-color:#1f9d74}.stat:nth-child(3){border-left-color:#d98a1f}.stat:nth-child(4){border-left-color:#7d6bd8}.stat:nth-child(5){border-left-color:#2e90c9}.stat:nth-child(6){border-left-color:#e0663d}
+.stat:hover,.stat:active{animation:none}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.03em}
+#list tr:hover{filter:brightness(.98)}
+/* side menu on wide screens */
+@media(min-width:860px){
+main{max-width:1200px;padding:20px 24px 32px 244px}
+main nav{position:fixed!important;left:0;top:0;bottom:0;width:220px;flex-direction:column;flex-wrap:nowrap!important;gap:4px!important;padding:16px 12px!important;background:var(--card)!important;border-right:1px solid var(--line)}
+main nav::before{content:"🎀 Cutiemoo";font-weight:800;font-size:19px;color:var(--acc);padding:4px 10px 16px}
+main nav button{flex:0 0 auto!important;text-align:left;border-color:transparent;background:transparent;padding:10px 12px!important}
+main nav button:hover{background:var(--bg)}
+main nav button.pri{background:var(--acc);color:var(--on)}
+}
+/* bottom menu on phones and narrow windows */
+@media(max-width:859px){
+main{padding-bottom:90px}
+main nav{position:fixed!important;left:0;right:0;top:auto!important;bottom:0;z-index:15!important;flex-wrap:nowrap!important;gap:2px!important;padding:6px 6px calc(6px + env(safe-area-inset-bottom))!important;background:var(--card)!important;border-top:1px solid var(--line)}
+main nav button{flex:1 1 0!important;min-width:0;font-size:11px;line-height:1.35;padding:6px 2px!important;border-color:transparent;background:transparent;overflow-wrap:anywhere}
+main nav button.pri{background:var(--acc);color:var(--on)}
+#theme{bottom:calc(76px + env(safe-area-inset-bottom))!important}
+}
+@media(min-width:601px){.stats{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.stat b{font-size:20px}}
+#entriesCard#entriesCard[data-kind]{background:var(--card);border-color:var(--line)}
