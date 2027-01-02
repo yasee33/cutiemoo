@@ -1375,22 +1375,27 @@
   cust.id = 'custName';
   const phone = input({ type: 'tel', maxLength: 20, placeholder: 'optional', autocomplete: 'off' });
   phone.id = 'custPhone';
+  const place = input({ maxLength: 60, placeholder: 'optional', autocomplete: 'off' });
+  place.id = 'custPlace';
+  const pin = input({ maxLength: 6, pattern: '[0-9]{6}', title: '6 digits', inputMode: 'numeric', placeholder: 'optional', autocomplete: 'off' });
+  pin.id = 'custPin';
+  const where = x => [x.place, x.pin].filter(Boolean).join(' - ');
   const status = select([['', 'Not set'], ...STATUS.map(s => [s, s])]);
   status.id = 'orderStatus';
   const cod = select([['no', 'Not received yet'], ['yes', 'Received']]);
   cod.id = 'codPaid';
-  const labels = [field('Customer name', cust), field('Customer phone', phone), field('Order status', status), field('COD money', cod)];
+  const labels = [field('Customer name', cust), field('Customer phone', phone), field('Place', place), field('PIN code', pin), field('Order status', status), field('COD money', cod)];
   $('proofL').before(...labels);
   const pay = [...$('f').querySelectorAll('label')].find(l => l.firstChild.textContent === 'How the client paid').querySelector('select');
   function sync() {
     labels.forEach((l, i) => {
-      const on = mode === 'revenue' && (i < 3 || pay.value === COD);
+      const on = mode === 'revenue' && (i < labels.length - 1 || pay.value === COD);
       l.hidden = !on;
       l.style.display = on ? '' : 'none';
     });
   }
   pay.addEventListener('change', sync);
-  const clear = () => { cust.value = ''; phone.value = ''; status.value = 'New order'; cod.value = 'no'; };
+  const clear = () => { cust.value = ''; phone.value = ''; place.value = ''; pin.value = ''; status.value = 'New order'; cod.value = 'no'; };
 
   const baseMode = setMode, baseEdit = edit, baseReset = reset, basePut = put, baseRender = render;
   setMode = function (m) { baseMode(m); sync(); };
@@ -1398,6 +1403,8 @@
     baseEdit(x);
     cust.value = x.cust || '';
     phone.value = x.phone || '';
+    place.value = x.place || '';
+    pin.value = x.pin || '';
     status.value = STATUS.includes(x.status) ? x.status : '';
     cod.value = x.codPaid === false ? 'no' : 'yes';
     sync();
@@ -1405,7 +1412,7 @@
   reset = function () { baseReset(); clear(); sync(); };
   put = function (id, data) {
     if (data.type === 'revenue') {
-      data = { ...data, cust: cust.value.trim(), phone: phone.value.trim(), status: status.value };
+      data = { ...data, cust: cust.value.trim(), phone: phone.value.trim(), place: place.value.trim(), pin: pin.value.trim(), status: status.value };
       if (data.payMode === COD || pay.value === COD) data.codPaid = cod.value === 'yes';
     }
     return basePut(id, data);
@@ -1416,7 +1423,7 @@
   const summary = el('div', null, 'stats');
   const filter = select([['all', 'All orders'], ['open', 'Not delivered yet'], ['cod', 'COD money pending']]);
   filter.id = 'orderFilter';
-  const search = input({ type: 'search', placeholder: 'Search name, phone or product' });
+  const search = input({ type: 'search', placeholder: 'Search name, phone, place or product' });
   search.id = 'custSearch';
   const bar = el('div', null, 'row');
   bar.append(field('Show', filter), field('Search', search));
@@ -1476,12 +1483,13 @@
     summary.replaceChildren(stat('Not delivered yet', String(sales.filter(isOpen).length)),
       stat('COD money pending', money(due.reduce((n, x) => n + x.paise, 0))));
     const q = search.value.trim().toLowerCase();
-    const match = x => !q || [x.cust, x.phone, products(x), x.orderId].join(' ').toLowerCase().includes(q);
+    const match = x => !q || [x.cust, x.phone, x.place, x.pin, products(x), x.orderId].join(' ').toLowerCase().includes(q);
     const admin = !db || window.isAdmin;
     const shown = sales.filter(x => (filter.value === 'open' ? isOpen(x) : filter.value === 'cod' ? codDue(x) : true) && match(x));
     orders.b.replaceChildren(...shown.map(x => {
       const who = el('td', x.cust || 'No name');
       if (x.phone) who.append(el('div', x.phone, 'mut'));
+      if (where(x)) who.append(el('div', where(x), 'mut'));
       who.append(el('div', x.date, 'mut'));
       const what = el('td', products(x) || x.cat);
       what.append(el('div', money(x.paise)));
@@ -1514,17 +1522,19 @@
     sales.forEach(x => {
       const key = digits(x.phone) || String(x.cust || '').trim().toLowerCase();
       if (!key) return;
-      const c = map.get(key) || { name: '', phone: '', count: 0, total: 0, last: x.date, text: '' };
+      const c = map.get(key) || { name: '', phone: '', where: '', count: 0, total: 0, last: x.date, text: '' };
       c.name = c.name || x.cust || '';
       c.phone = c.phone || x.phone || '';
+      c.where = c.where || where(x);
       if (x.status !== 'Returned') { c.count++; c.total += x.paise; }
-      c.text += ' ' + [x.cust, x.phone, products(x), x.orderId].join(' ').toLowerCase();
+      c.text += ' ' + [x.cust, x.phone, x.place, x.pin, products(x), x.orderId].join(' ').toLowerCase();
       map.set(key, c);
     });
     const list = [...map.values()].filter(c => !q || c.text.includes(q)).sort((a, b) => b.total - a.total);
     people.b.replaceChildren(...list.map(c => {
       const who = el('td', c.name || 'No name');
       if (digits(c.phone)) { const line = el('div'), a = el('a', c.phone); a.href = 'tel:' + c.phone.replace(/[^\d+]/g, ''); line.append(a); who.append(line); }
+      if (c.where) who.append(el('div', c.where, 'mut'));
       const count = el('td', String(c.count));
       count.append(el('div', 'last ' + c.last, 'mut'));
       const tr = el('tr');
