@@ -781,3 +781,74 @@
   render = function () { baseRender(); show(); };
   render();
 })();
+
+// Entries > Expense: filter by expense type (Meta ads, SIM recharge, Shoot, …).
+(() => {
+  const PRESETS = ['Meta ads', 'SIM recharge', 'Shoot'];
+  const isExpense = x => x.type === 'invest' || x.type === 'direct';
+  // Saved names are matched ignoring capitals, so "meta ads" and "Meta Ads" are one filter.
+  const unique = list => [...new Map(list.filter(Boolean).map(v => [v.trim().toLowerCase(), v.trim()])).values()];
+  const names = () => unique([...items.filter(isExpense).map(x => x.cat || ''), ...enames, ...PRESETS]);
+  // An expense matches by its name, or by those words written in its name or note.
+  function matches(x, name) {
+    if (same((x.cat || '').trim(), name)) return true;
+    const word = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|\\W)' + word + '($|\\W)', 'i').test((x.cat || '') + ' ' + (x.note || ''));
+  }
+
+  let picked = '';
+  const box = el('div', null);
+  box.id = 'expFilter';
+  box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px';
+  $('periodTotal').before(box);
+
+  function show() {
+    const on = $('entriesCard').dataset.kind === 'expense';
+    box.hidden = !on;
+    if (!on) return;
+    const all = names();
+    if (picked && !all.some(n => same(n, picked))) picked = '';
+    box.replaceChildren(...['', ...PRESETS, ...all.filter(n => !PRESETS.some(p => same(p, n)))].map(n => {
+      const active = same(n, picked);
+      const b = el('button', n || 'All expenses', 'sm' + (active ? ' on' : ''));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(active));
+      b.onclick = () => { picked = n; render(); };
+      return b;
+    }));
+    if (!picked) return;
+
+    // Expense rows are in the same order as the expenses in the chosen dates.
+    const list = inRange().filter(isExpense), rows = [...$('list').querySelectorAll('tr.k-expense')];
+    const found = list.filter(x => matches(x, picked));
+    rows.forEach((tr, i) => { tr.hidden = !list[i] || !matches(list[i], picked); });
+    const amount = el('b', money(found.reduce((t, x) => t + x.paise, 0)));
+    amount.style.color = '#d13b6f';
+    const card = el('div');
+    card.append(el('span', picked + ' expense (' + found.length + (found.length === 1 ? ' entry)' : ' entries)'), 'mut'), amount);
+    $('periodTotal').replaceChildren(card);
+    if (list.length && !found.length) {
+      const tr = el('tr', null, 'none'), td = el('td', 'No ' + picked + ' expense in these dates.', 'mut');
+      td.colSpan = 5;
+      tr.append(td);
+      $('list').append(tr);
+    }
+  }
+
+  // The same three types are also quick buttons in Add expense.
+  const baseChips = chips;
+  chips = function () {
+    baseChips();
+    if (mode !== 'expense') return;
+    PRESETS.filter(p => !enames.some(n => same(n, p))).forEach(p => {
+      const b = el('button', p, 'sm' + ($('cat').value === p ? ' on' : ''));
+      b.type = 'button';
+      b.onclick = () => { $('cat').value = p; chips(); };
+      $('chips').append(b);
+    });
+  };
+
+  const baseRender = render;
+  render = function () { baseRender(); show(); };
+  render();
+})();
