@@ -1053,7 +1053,14 @@
   const save = el('button', 'Save stock', 'pri');
   const form = el('form', null, 'row');
   form.id = 'stockForm';
-  form.append(field('What happened', kind), field('Product name', name), field('Size', size), field('Pieces', qty), field('Purchase rate per piece (₹)', cost), field('Date', date), save);
+  const stop = el('button', 'Cancel');
+  stop.type = 'button';
+  stop.hidden = true;
+  let editId = null;
+  const finishEdit = () => { editId = null; save.textContent = 'Save stock'; stop.hidden = true; };
+  const clearFields = () => { name.value = ''; cost.value = ''; qty.value = ''; size.value = ''; kind.value = 'in'; date.value = iso(new Date()); cost.required = true; cost.parentElement.hidden = false; };
+  stop.onclick = () => { finishEdit(); clearFields(); msg.textContent = ''; };
+  form.append(field('What happened', kind), field('Product name', name), field('Size', size), field('Pieces', qty), field('Purchase rate per piece (₹)', cost), field('Date', date), save, stop);
   const msg = el('div', null, 'mut');
   msg.setAttribute('role', 'status');
   const summary = el('div', null, 'stats');
@@ -1250,7 +1257,24 @@
             await load();
           } catch (_) { msg.textContent = 'Could not delete.'; }
         };
-        act.append(del);
+        // Only the admin can change a saved stock record; the database allows no one else.
+        const change = el('button', 'Edit', 'sm');
+        change.type = 'button';
+        change.onclick = () => {
+          editId = r.id;
+          kind.value = r.qty < 0 ? 'out' : 'in';
+          kind.onchange();
+          name.value = r.name;
+          size.value = r.size;
+          qty.value = Math.abs(r.qty);
+          cost.value = r.cost ? r.cost / 100 : '';
+          date.value = r.date;
+          save.textContent = 'Update stock';
+          stop.hidden = false;
+          msg.textContent = 'Editing ' + r.name + ' ' + r.size + '.';
+          form.scrollIntoView({ block: 'center' });
+        };
+        act.append(change, ' ', del);
       }
       tr.append(el('td', r.date), el('td', r.name + ' · ' + r.size), el('td', (r.qty > 0 ? '+' : '') + r.qty, 'num'), act);
       return tr;
@@ -1264,15 +1288,20 @@
     ev.preventDefault();
     const n = Number(qty.value), product = name.value.trim();
     if (!ready || !product || !size.value || !Number.isInteger(n) || n < 1) { msg.textContent = 'Enter the product name, size and pieces.'; return; }
-    const id = newId();
+    const id = editId || newId();
     const data = { name: product, size: size.value, qty: kind.value === 'out' ? -n : n, date: date.value };
     if (kind.value === 'in' && !(Number(cost.value) > 0)) { msg.textContent = 'Enter the purchase rate for one piece.'; return; }
     if (kind.value === 'in' && Number(cost.value) > 0) data.cost = Math.round(Number(cost.value) * 100);
     save.disabled = true;
     try {
-      if (db) await api('docs', { method: 'POST', body: JSON.stringify({ path: 'stock/' + id, data }) });
+      if (editId) {
+        if (db) { if (!(await api('docs?path=eq.stock/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ data }) })).length) throw new Error(); }
+        else localStorage.setItem('acctstock', JSON.stringify(local().map(x => x.id === id ? { ...data, id } : x)));
+        finishEdit();
+      }
+      else if (db) await api('docs', { method: 'POST', body: JSON.stringify({ path: 'stock/' + id, data }) });
       else localStorage.setItem('acctstock', JSON.stringify([...local(), { ...data, id }]));
-      name.value = ''; cost.value = ''; qty.value = ''; size.value = '';
+      clearFields();
       msg.textContent = 'Saved ' + n + ' × ' + product + ' ' + data.size + '.';
       await load();
     } catch (_) { msg.textContent = 'Could not save. Please try again.'; }
