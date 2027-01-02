@@ -794,7 +794,8 @@
     ['📦 Packaging', /\b(packaging|box|cover|seal|tag|card|hanger)/i],
     ['🚚 Shipping & travel', /\b(shiprocket|cargo|porter|courier|delivery|petrol|transport|uber)/i],
     ['🏠 Rent', /\b(rent|flat)\b/i],
-    ['👗 Stock purchase', /\b(china|canton|althaf purchase)/i],
+    ['👗 Stock purchase', /\b(china|althaf purchase)/i],
+    ['🖨️ Brochure & print', /\b(brochure|print)/i],
     ['🎉 Launch', /\b(launch|inauguration)/i],
     ['🌐 Website', /\b(website|domain)\b/i],
   ];
