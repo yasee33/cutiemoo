@@ -786,49 +786,79 @@
 (() => {
   const PRESETS = ['Meta ads', 'SIM recharge', 'Shoot'];
   const isExpense = x => x.type === 'invest' || x.type === 'direct';
-  // Saved names are matched ignoring capitals, so "meta ads" and "Meta Ads" are one filter.
-  const unique = list => [...new Map(list.filter(Boolean).map(v => [v.trim().toLowerCase(), v.trim()])).values()];
-  const names = () => unique([...items.filter(isExpense).map(x => x.cat || ''), ...enames, ...PRESETS]);
-  // An expense matches by its name, or by those words written in its name or note.
-  function matches(x, name) {
-    if (same((x.cat || '').trim(), name)) return true;
-    const word = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp('(^|\\W)' + word + '($|\\W)', 'i').test((x.cat || '') + ' ' + (x.note || ''));
-  }
+  // Each expense goes in the first group whose words are in its name or note, so the group totals add up.
+  const GROUPS = [
+    ['📣 Meta ads', /\b(meta ads?|boost|instagram)\b/i],
+    ['📱 SIM recharge', /\bsim\b/i],
+    ['📸 Shoot', /\b(shoot|photo)/i],
+    ['📦 Packaging', /\b(packaging|box|cover|seal|tag|card|hanger)/i],
+    ['🚚 Shipping & travel', /\b(shiprocket|cargo|porter|courier|delivery|petrol|transport|uber)/i],
+    ['🏠 Rent', /\b(rent|flat)\b/i],
+    ['👗 Stock purchase', /\b(china|canton|althaf purchase)/i],
+    ['🎉 Launch', /\b(launch|inauguration)/i],
+    ['🌐 Website', /\b(website|domain)\b/i],
+  ];
+  const OTHER = '🧩 Other';
+  const groupOf = x => (GROUPS.find(g => g[1].test((x.cat || '') + ' ' + (x.note || ''))) || [OTHER])[0];
+  // Names are compared ignoring capitals, so "meta ads" and "Meta Ads" are one name.
+  const key = x => (x.cat || '').trim().toLowerCase();
 
-  let picked = '';
+  let group = '', name = '';
   const box = el('div', null);
   box.id = 'expFilter';
-  box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px';
+  box.style.marginBottom = '10px';
   $('periodTotal').before(box);
+
+  const css = el('style', '#expFilter .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:8px}' +
+    '#expFilter .tiles button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border-radius:14px;padding:10px 12px;font-size:13px;text-align:left}' +
+    '#expFilter .tiles button b{font-size:16px}#expFilter .tiles button:first-child{grid-column:1/-1;align-items:center}' +
+    '#expFilter label{margin-top:10px}#expFilter select{width:100%}');
+  document.head.append(css);
 
   function show() {
     const on = $('entriesCard').dataset.kind === 'expense';
     box.hidden = !on;
     if (!on) return;
-    const all = names();
-    if (picked && !all.some(n => same(n, picked))) picked = '';
-    box.replaceChildren(...['', ...PRESETS, ...all.filter(n => !PRESETS.some(p => same(p, n)))].map(n => {
-      const active = same(n, picked);
-      const b = el('button', n || 'All expenses', 'sm' + (active ? ' on' : ''));
+    const list = inRange().filter(isExpense), total = l => l.reduce((t, x) => t + x.paise, 0);
+    const inGroup = g => list.filter(x => !g || groupOf(x) === g);
+    // Groups with nothing in these dates are left out, except the selected one.
+    const titles = ['', ...[...GROUPS.map(g => g[0]), OTHER].filter(g => g === group || inGroup(g).length)];
+    const tiles = el('div', null, 'tiles');
+    tiles.append(...titles.map(g => {
+      const b = el('button', null, g === group ? 'on' : '');
       b.type = 'button';
-      b.setAttribute('aria-pressed', String(active));
-      b.onclick = () => { picked = n; render(); };
+      b.dataset.group = g;
+      b.setAttribute('aria-pressed', String(g === group));
+      b.append(el('span', g || 'All expenses'), el('b', money(total(inGroup(g)))));
+      b.onclick = () => { group = g; name = ''; render(); };
       return b;
     }));
-    if (!picked) return;
+
+    // One exact expense name, from the selected group.
+    const names = new Map(inGroup(group).map(x => [key(x), (x.cat || '').trim()]));
+    if (name && !names.has(name)) name = '';
+    const select = el('select');
+    const options = [['', 'All names'], ...[...names].sort((a, b) => a[1].localeCompare(b[1]))];
+    select.append(...options.map(([value, text]) => { const o = el('option', text); o.value = value; return o; }));
+    select.value = name;
+    select.onchange = () => { name = select.value; render(); };
+    const label = el('label', 'Expense name');
+    label.append(select);
+    box.replaceChildren(tiles, label);
+    if (!group && !name) return;
 
     // Expense rows are in the same order as the expenses in the chosen dates.
-    const list = inRange().filter(isExpense), rows = [...$('list').querySelectorAll('tr.k-expense')];
-    const found = list.filter(x => matches(x, picked));
-    rows.forEach((tr, i) => { tr.hidden = !list[i] || !matches(list[i], picked); });
-    const amount = el('b', money(found.reduce((t, x) => t + x.paise, 0)));
+    const matches = x => (!group || groupOf(x) === group) && (!name || key(x) === name);
+    const found = list.filter(matches), rows = [...$('list').querySelectorAll('tr.k-expense')];
+    rows.forEach((tr, i) => { tr.hidden = !list[i] || !matches(list[i]); });
+    const title = name ? names.get(name) : group;
+    const amount = el('b', money(total(found)));
     amount.style.color = '#d13b6f';
     const card = el('div');
-    card.append(el('span', picked + ' expense (' + found.length + (found.length === 1 ? ' entry)' : ' entries)'), 'mut'), amount);
+    card.append(el('span', title + ' (' + found.length + (found.length === 1 ? ' entry)' : ' entries)'), 'mut'), amount);
     $('periodTotal').replaceChildren(card);
     if (list.length && !found.length) {
-      const tr = el('tr', null, 'none'), td = el('td', 'No ' + picked + ' expense in these dates.', 'mut');
+      const tr = el('tr', null, 'none'), td = el('td', 'No ' + title + ' expense in these dates.', 'mut');
       td.colSpan = 5;
       tr.append(td);
       $('list').append(tr);
