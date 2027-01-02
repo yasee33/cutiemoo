@@ -1082,7 +1082,7 @@
     const b = e.target.closest('button');
     if (!b) return;
     card.hidden = b !== tab;
-    if (b !== tab) { tab.className = ''; return; }
+    if (b !== tab) { tab.className = ''; if (b.dataset.page === 'dash') load(); return; }
     document.querySelectorAll('main section.card').forEach(s => { s.hidden = s !== card; });
     nav.querySelectorAll('button').forEach(x => { x.className = x === tab ? 'pri' : ''; });
     load();
@@ -1147,6 +1147,9 @@
       stat('Running low (' + LOW + ' or less)', String(list.filter(r => r.left > 0 && r.left <= LOW).length)),
       stat('Out of stock', String(list.filter(r => r.left <= 0).length)),
       stat('Stock value (at cost)', money(list.reduce((t, r) => t + r.value, 0))));
+    // The same two totals on the Dashboard. They are today's stock, whatever dates are chosen there.
+    dashBoxes.replaceChildren(stat('Stock pieces (today)', String(list.reduce((t, r) => t + Math.max(0, r.left), 0))),
+      stat('Stock amount (at cost)', money(list.reduce((t, r) => t + r.value, 0))));
     const find = search.value.trim().toLowerCase();
     const shown = list.filter(r => (r.name + ' ' + r.size).toLowerCase().includes(find));
     left.b.replaceChildren(...shown.map(r => {
@@ -1205,8 +1208,20 @@
     a.click();
   };
 
+  // Stock has its own section on the Dashboard, under the money totals, so the two are not mixed.
+  const dashBoxes = el('div', null, 'stats');
+  const dashStock = el('div');
+  dashStock.id = 'dashStock';
+  dashStock.style.cssText = 'margin:16px 0;padding:12px;border:1px dashed var(--line);border-radius:12px;background:var(--bg)';
+  dashStock.append(el('h2', '👗 Stock'), dashBoxes);
+  $('stats').after(dashStock);
+
+  // Load the stock once after sign-in, so the Dashboard has it without opening the Stock page.
+  let asked = false;
+  const start = () => { if (!asked && ready) { asked = true; load(); } };
   const baseRender = render;
-  render = function () { baseRender(); draw(); };
+  render = function () { baseRender(); start(); draw(); };
+  start();
 })();
 
 // Monthly backup reminder on the Dashboard.
