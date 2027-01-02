@@ -883,3 +883,15 @@
   render = function () { baseRender(); show(); };
   render();
 })();
+
+// Only the admin (Yaseen) can edit. The database enforces this; here the edit controls are hidden from the others.
+(() => {
+  const css = document.createElement('style');
+  css.textContent = 'body.viewer #list button,body.viewer #af,body.viewer #assetsCard tbody button,' +
+    'body.viewer details:has(#nf),body.viewer details:has(#pf){display:none!important}';
+  document.head.append(css);
+  const check = () => document.body.classList.toggle('viewer', !!db && !window.isAdmin);
+  const baseRender = render;
+  render = function () { baseRender(); check(); };
+  check();
+})();
