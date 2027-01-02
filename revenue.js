@@ -1351,3 +1351,180 @@
   render = function () { baseRender(); check(); };
   check();
 })();
+
+// Customers and orders: who bought, and where each order is. Saved on the sale itself.
+(() => {
+  const STATUS = ['New order', 'Packed', 'Shipped', 'Delivered', 'Returned'];
+  const COD = 'COD (cash on delivery)';
+  const field = (text, input) => { const l = el('label', text); l.append(input); return l; };
+  const input = props => Object.assign(el('input'), props);
+  const select = values => { const s = el('select'); s.append(...values.map(([v, t]) => { const o = el('option', t); o.value = v; return o; })); return s; };
+
+  // Extra boxes in Add revenue.
+  const cust = input({ maxLength: 60, placeholder: 'optional', autocomplete: 'off' });
+  cust.id = 'custName';
+  const phone = input({ type: 'tel', maxLength: 20, placeholder: 'optional', autocomplete: 'off' });
+  phone.id = 'custPhone';
+  const status = select([['', 'Not set'], ...STATUS.map(s => [s, s])]);
+  status.id = 'orderStatus';
+  const cod = select([['no', 'Not received yet'], ['yes', 'Received']]);
+  cod.id = 'codPaid';
+  const labels = [field('Customer name', cust), field('Customer phone', phone), field('Order status', status), field('COD money', cod)];
+  $('proofL').before(...labels);
+  const pay = [...$('f').querySelectorAll('label')].find(l => l.firstChild.textContent === 'How the client paid').querySelector('select');
+  function sync() {
+    labels.forEach((l, i) => {
+      const on = mode === 'revenue' && (i < 3 || pay.value === COD);
+      l.hidden = !on;
+      l.style.display = on ? '' : 'none';
+    });
+  }
+  pay.addEventListener('change', sync);
+  const clear = () => { cust.value = ''; phone.value = ''; status.value = 'New order'; cod.value = 'no'; };
+
+  const baseMode = setMode, baseEdit = edit, baseReset = reset, basePut = put, baseRender = render;
+  setMode = function (m) { baseMode(m); sync(); };
+  edit = function (x) {
+    baseEdit(x);
+    cust.value = x.cust || '';
+    phone.value = x.phone || '';
+    status.value = STATUS.includes(x.status) ? x.status : '';
+    cod.value = x.codPaid === false ? 'no' : 'yes';
+    sync();
+  };
+  reset = function () { baseReset(); clear(); sync(); };
+  put = function (id, data) {
+    if (data.type === 'revenue') {
+      data = { ...data, cust: cust.value.trim(), phone: phone.value.trim(), status: status.value };
+      if (data.payMode === COD || pay.value === COD) data.codPaid = cod.value === 'yes';
+    }
+    return basePut(id, data);
+  };
+
+  // The Customers page.
+  const table = heads => { const t = el('table'), h = el('thead'), r = el('tr'), b = el('tbody'); r.append(...heads.map(x => el('th', x))); h.append(r); t.append(h, b); const w = el('div', null, 'wrap'); w.append(t); return { w, b }; };
+  const summary = el('div', null, 'stats');
+  const filter = select([['all', 'All orders'], ['open', 'Not delivered yet'], ['cod', 'COD money pending']]);
+  filter.id = 'orderFilter';
+  const search = input({ type: 'search', placeholder: 'Search name, phone or product' });
+  search.id = 'custSearch';
+  const bar = el('div', null, 'row');
+  bar.append(field('Show', filter), field('Search', search));
+  const orders = table(['Customer', 'Order', 'Status']);
+  orders.b.id = 'orderRows';
+  const people = table(['Customer', 'Orders', 'Total bought']);
+  people.b.id = 'custRows';
+  const msg = el('div', null, 'mut');
+  msg.setAttribute('role', 'status');
+  const card = el('section', null, 'card');
+  card.id = 'custCard';
+  const css = el('style', '#custCard td{vertical-align:top;white-space:normal;padding-left:4px;padding-right:4px}#custCard th{padding-left:4px;padding-right:4px}#custCard td select{width:116px;padding-left:6px;padding-right:2px}');
+  document.head.append(css);
+  card.hidden = true;
+  card.append(el('h2', '👥 Customers and orders'), el('div', 'Add the customer name and phone while adding a sale.', 'mut'), summary, bar, msg,
+    el('h2', 'Orders'), orders.w, el('h2', 'Customers'), people.w);
+  document.querySelector('main section.card').parentNode.insertBefore(card, $('out').closest('p'));
+
+  const nav = document.querySelector('nav');
+  const tab = el('button', '👥 Orders');
+  tab.type = 'button';
+  tab.style.cssText = 'flex:1 1 auto;padding:8px 12px';
+  nav.append(tab);
+  nav.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    card.hidden = b !== tab;
+    if (b !== tab) { tab.className = ''; return; }
+    document.querySelectorAll('main section.card').forEach(s => { s.hidden = s !== card; });
+    nav.querySelectorAll('button').forEach(x => { x.className = x === tab ? 'pri' : ''; });
+    draw();
+  });
+
+  const isOpen = x => ['New order', 'Packed', 'Shipped'].includes(x.status);
+  const codDue = x => x.payMode === COD && x.codPaid === false && x.status !== 'Returned';
+  const products = x => (Array.isArray(x.sizes) ? x.sizes : []).map(s => (s.name ? s.name + ' ' : '') + s.size + ' × ' + s.qty).join(', ');
+  const digits = p => String(p || '').replace(/\D/g, '').slice(-10);
+
+  // Only the admin can change a saved sale, the same rule as Edit.
+  async function change(id, patch) {
+    const old = items.find(x => x.id === id);
+    if (!old) return;
+    const { id: _, ...data } = { ...old, ...patch };
+    msg.textContent = 'Saving…';
+    try {
+      if (db) await db.doc('entries/' + id).set(data);
+      else { items = items.map(x => x.id === id ? { id, ...data } : x); localStorage.setItem('acctbook', JSON.stringify(items)); }
+      msg.textContent = 'Saved.';
+      render();
+    } catch (_) { msg.textContent = 'Could not save.'; draw(); }
+  }
+
+  const stat = (label, value) => { const d = el('div', null, 'stat'); d.append(el('span', label), el('b', value)); return d; };
+  function draw() {
+    const sales = items.filter(x => x.type === 'revenue').sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const due = sales.filter(codDue);
+    summary.replaceChildren(stat('Not delivered yet', String(sales.filter(isOpen).length)),
+      stat('COD money pending', money(due.reduce((n, x) => n + x.paise, 0))));
+    const q = search.value.trim().toLowerCase();
+    const match = x => !q || [x.cust, x.phone, products(x), x.orderId].join(' ').toLowerCase().includes(q);
+    const admin = !db || window.isAdmin;
+    const shown = sales.filter(x => (filter.value === 'open' ? isOpen(x) : filter.value === 'cod' ? codDue(x) : true) && match(x));
+    orders.b.replaceChildren(...shown.map(x => {
+      const who = el('td', x.cust || 'No name');
+      if (x.phone) who.append(el('div', x.phone, 'mut'));
+      who.append(el('div', x.date, 'mut'));
+      const what = el('td', products(x) || x.cat);
+      what.append(el('div', money(x.paise)));
+      if (x.orderId) what.append(el('div', 'Order ' + x.orderId, 'mut'));
+      const state = el('td');
+      if (admin) {
+        const s = select([['', 'Not set'], ...STATUS.map(v => [v, v])]);
+        s.value = STATUS.includes(x.status) ? x.status : '';
+        s.setAttribute('aria-label', 'Order status');
+        s.onchange = () => change(x.id, { status: s.value });
+        state.append(s);
+      } else state.append(el('div', x.status || 'Not set'));
+      if (codDue(x)) {
+        state.append(el('div', 'COD money pending', 'mut'));
+        if (admin) {
+          const got = el('button', 'COD received', 'sm');
+          got.type = 'button';
+          got.onclick = () => change(x.id, { codPaid: true });
+          state.append(got);
+        }
+      }
+      const tr = el('tr');
+      tr.append(who, what, state);
+      return tr;
+    }));
+    if (!shown.length) { const td = el('td', 'No orders here.', 'mut'); td.colSpan = 3; const tr = el('tr'); tr.append(td); orders.b.append(tr); }
+
+    // One row for each customer, found by phone number, or by name when there is no phone.
+    const map = new Map();
+    sales.forEach(x => {
+      const key = digits(x.phone) || String(x.cust || '').trim().toLowerCase();
+      if (!key) return;
+      const c = map.get(key) || { name: '', phone: '', count: 0, total: 0, last: x.date, text: '' };
+      c.name = c.name || x.cust || '';
+      c.phone = c.phone || x.phone || '';
+      if (x.status !== 'Returned') { c.count++; c.total += x.paise; }
+      c.text += ' ' + [x.cust, x.phone, products(x), x.orderId].join(' ').toLowerCase();
+      map.set(key, c);
+    });
+    const list = [...map.values()].filter(c => !q || c.text.includes(q)).sort((a, b) => b.total - a.total);
+    people.b.replaceChildren(...list.map(c => {
+      const who = el('td', c.name || 'No name');
+      if (digits(c.phone)) { const line = el('div'), a = el('a', c.phone); a.href = 'tel:' + c.phone.replace(/[^\d+]/g, ''); line.append(a); who.append(line); }
+      const count = el('td', String(c.count));
+      count.append(el('div', 'last ' + c.last, 'mut'));
+      const tr = el('tr');
+      tr.append(who, count, el('td', money(c.total)));
+      return tr;
+    }));
+    if (!list.length) { const td = el('td', 'No customers yet.', 'mut'); td.colSpan = 3; const tr = el('tr'); tr.append(td); people.b.append(tr); }
+  }
+  filter.onchange = draw;
+  search.oninput = draw;
+  render = function () { baseRender(); draw(); };
+  clear(); sync(); draw();
+})();
