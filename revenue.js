@@ -1048,18 +1048,18 @@
   const size = select([['', 'Choose size'], ...SIZES.map(s => [s, s])]);
   size.required = true;
   const qty = input({ type: 'number', min: 1, max: 100000, step: 1, required: true, inputMode: 'numeric' });
-  const cost = input({ type: 'number', min: 0, max: 10000000, step: 0.01, placeholder: 'optional', inputMode: 'decimal' });
+  const cost = input({ type: 'number', min: 0, max: 10000000, step: 0.01, required: true, inputMode: 'decimal' });
   const date = input({ type: 'date', required: true, value: iso(new Date()) });
   const save = el('button', 'Save stock', 'pri');
   const form = el('form', null, 'row');
   form.id = 'stockForm';
-  form.append(field('What happened', kind), field('Product name', name), field('Size', size), field('Pieces', qty), field('Cost per piece (₹)', cost), field('Date', date), save);
+  form.append(field('What happened', kind), field('Product name', name), field('Size', size), field('Pieces', qty), field('Purchase rate per piece (₹)', cost), field('Date', date), save);
   const msg = el('div', null, 'mut');
   msg.setAttribute('role', 'status');
   const summary = el('div', null, 'stats');
   const search = input({ type: 'search', placeholder: 'Search product or size' });
   const table = (heads) => { const t = el('table'), h = el('thead'), r = el('tr'), b = el('tbody'); r.append(...heads.map((x, i) => el('th', x, i > 1 ? 'num' : ''))); h.append(r); t.append(h, b); const w = el('div', null, 'wrap'); w.append(t); return { w, b }; };
-  const left = table(['Product', 'Size', 'In', 'Sold', 'Left']);
+  const left = table(['Product', 'Size', 'In', 'Sold', 'Left', 'Purchase rate', 'Profit']);
   left.b.id = 'stockLeft';
   const log = table(['Date', 'Product', 'Pieces', '']);
   const history = el('details');
@@ -1116,6 +1116,71 @@
   }
 
   const keyOf = (n, s) => n.trim().toLowerCase() + '|' + s;
+  // Profit of one sale: the money received minus the purchase rate of the dresses in it.
+  // With several dresses, the profit is shared between them according to what each cost.
+  function profitOf(sizes, paise, map) {
+    const list = (Array.isArray(sizes) ? sizes : []).filter(s => s && s.qty > 0);
+    if (!list.length || !(paise > 0)) return null;
+    const missing = [], parts = [];
+    list.forEach(s => {
+      const key = keyOf(s.name || '', s.size), t = map.get(key);
+      if (!s.name || !t || !t.costed) missing.push((s.name || 'unnamed dress') + ' ' + s.size);
+      else parts.push({ key, cost: Math.round(t.cost / t.costed * s.qty) });
+    });
+    if (missing.length) return { missing, parts: [] };
+    const bought = parts.reduce((t, p) => t + p.cost, 0), profit = paise - bought;
+    let left = profit;
+    parts.forEach((p, i) => { p.profit = i === parts.length - 1 ? left : Math.round(profit * p.cost / bought); left -= p.profit; });
+    return { missing, parts, cost: bought, profit };
+  }
+  const costMap = () => {
+    const map = new Map();
+    records.forEach(r => {
+      if (!(r.qty > 0 && r.cost > 0)) return;
+      const k = keyOf(r.name, r.size), t = map.get(k) || { cost: 0, costed: 0 };
+      t.cost += r.cost * r.qty; t.costed += r.qty; map.set(k, t);
+    });
+    return map;
+  };
+  const profitText = sale => sale.missing.length ? 'Profit: add the purchase rate in Stock for ' + sale.missing.join(', ')
+    : 'Purchase cost ' + money(sale.cost) + ' · Profit ' + money(sale.profit);
+
+  // Add revenue: show the profit while the sale is typed in.
+  const preview = el('div');
+  preview.id = 'saleProfit';
+  preview.style.cssText = 'flex-basis:100%;font-weight:700';
+  $('proofL').before(preview);
+  function showPreview() {
+    const sizes = [...$('f').querySelectorAll('[aria-label="Product name"]')].map(n => ({ name: n.value.trim(),
+      size: n.parentElement.querySelector('select').value, qty: Number(n.parentElement.querySelector('input[type=number]').value) }))
+      .filter(x => x.size);
+    const sale = mode === 'revenue' && loaded ? profitOf(sizes, Math.round(Number($('amt').value) * 100), costMap()) : null;
+    preview.hidden = !sale;
+    preview.textContent = sale ? profitText(sale) : '';
+    preview.style.color = sale && !sale.missing.length ? (sale.profit < 0 ? '#d92d20' : '#159365') : 'var(--mut)';
+  }
+  $('f').addEventListener('input', showPreview);
+  $('f').addEventListener('change', showPreview);
+
+  // Entries, dashboard and product suggestions.
+  function showProfits() {
+    const map = costMap(), sales = inRange().filter(x => x.type === 'revenue');
+    const rows = [...$('list').querySelectorAll('tr.k-revenue')];
+    $('list').querySelectorAll('.profitLine').forEach(d => d.remove());
+    let profit = 0, unknown = 0;
+    sales.forEach((x, i) => {
+      const sale = profitOf(x.sizes, x.paise, map);
+      if (!sale) return;
+      if (sale.missing.length) unknown++; else profit += sale.profit;
+      if (rows[i]) rows[i].children[2].append(el('div', profitText(sale), 'mut profitLine'));
+    });
+    const d = el('div', null, 'stat');
+    d.append(el('span', 'Profit on dresses sold' + (unknown ? ' (' + unknown + ' sale' + (unknown === 1 ? '' : 's') + ' without purchase rate)' : ''), 'mut'), el('b', money(profit), profit < 0 ? 'bad' : ''));
+    dashBoxes.append(d);
+    const names = $('dresses'), have = new Set([...names.children].map(o => o.value.toLowerCase()));
+    records.forEach(r => { if (!have.has(r.name.toLowerCase())) { have.add(r.name.toLowerCase()); const o = el('option'); o.value = r.name; names.append(o); } });
+  }
+
   function totals() {
     const map = new Map();
     records.forEach(r => {
@@ -1133,6 +1198,15 @@
       if (!t) missing.set(s.name + ' ' + s.size, (missing.get(s.name + ' ' + s.size) || 0) + s.qty);
       else if (x.date >= t.from) t.sold += s.qty;
     }));
+    // Profit for each dress, from the sales where every purchase rate is known.
+    items.filter(x => x.type === 'revenue').forEach(x => {
+      const sale = profitOf(x.sizes, x.paise, map);
+      if (!sale || sale.missing.length) return;
+      sale.parts.forEach(p => {
+        const t = map.get(p.key);
+        if (x.date >= t.from) { t.profit = (t.profit || 0) + p.profit; t.sales = (t.sales || 0) + 1; }
+      });
+    });
     const list = [...map.values()].map(t => ({ ...t, left: t.in - t.sold, value: t.costed ? Math.round(t.cost / t.costed * Math.max(0, t.in - t.sold)) : 0 }));
     list.sort((a, b) => a.name.localeCompare(b.name) || SIZES.indexOf(a.size) - SIZES.indexOf(b.size));
     return { list, missing };
@@ -1150,14 +1224,17 @@
     // The same two totals on the Dashboard. They are today's stock, whatever dates are chosen there.
     dashBoxes.replaceChildren(stat('Stock pieces (today)', String(list.reduce((t, r) => t + Math.max(0, r.left), 0))),
       stat('Stock amount (at cost)', money(list.reduce((t, r) => t + r.value, 0))));
+    showProfits();
+    showPreview();
     const find = search.value.trim().toLowerCase();
     const shown = list.filter(r => (r.name + ' ' + r.size).toLowerCase().includes(find));
     left.b.replaceChildren(...shown.map(r => {
       const tr = el('tr'), last = el('td', r.left + (r.left <= 0 ? ' · Out' : r.left <= LOW ? ' · Low' : ''), 'num' + (r.left <= LOW ? ' bad' : ''));
-      tr.append(el('td', r.name), el('td', r.size), el('td', String(r.in), 'num'), el('td', String(r.sold), 'num'), last);
+      tr.append(el('td', r.name), el('td', r.size), el('td', String(r.in), 'num'), el('td', String(r.sold), 'num'), last,
+        el('td', r.costed ? money(Math.round(r.cost / r.costed)) : '–', 'num'), el('td', r.sales ? money(r.profit) : '–', 'num' + (r.profit < 0 ? ' bad' : '')));
       return tr;
     }));
-    if (!shown.length) { const tr = el('tr'), td = el('td', list.length ? 'Nothing matches.' : 'No stock added yet.', 'mut'); td.colSpan = 5; tr.append(td); left.b.append(tr); }
+    if (!shown.length) { const tr = el('tr'), td = el('td', list.length ? 'Nothing matches.' : 'No stock added yet.', 'mut'); td.colSpan = 7; tr.append(td); left.b.append(tr); }
     unlisted.textContent = missing.size ? 'Sold but not in the stock book: ' + [...missing].map(([k, n]) => k + ' × ' + n).join(', ') : '';
     log.b.replaceChildren(...[...records].sort((a, b) => b.date.localeCompare(a.date)).map(r => {
       const tr = el('tr'), act = el('td');
@@ -1180,6 +1257,8 @@
     }));
   }
   search.oninput = draw;
+  // Removed pieces have no purchase rate to enter.
+  kind.onchange = () => { const on = kind.value === 'in'; cost.required = on; cost.parentElement.hidden = !on; };
 
   form.onsubmit = async ev => {
     ev.preventDefault();
@@ -1187,6 +1266,7 @@
     if (!ready || !product || !size.value || !Number.isInteger(n) || n < 1) { msg.textContent = 'Enter the product name, size and pieces.'; return; }
     const id = newId();
     const data = { name: product, size: size.value, qty: kind.value === 'out' ? -n : n, date: date.value };
+    if (kind.value === 'in' && !(Number(cost.value) > 0)) { msg.textContent = 'Enter the purchase rate for one piece.'; return; }
     if (kind.value === 'in' && Number(cost.value) > 0) data.cost = Math.round(Number(cost.value) * 100);
     save.disabled = true;
     try {
@@ -1201,7 +1281,7 @@
 
   download.onclick = () => {
     const q = v => { let s = String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-    const out = [['Product', 'Size', 'In', 'Sold', 'Left', 'Value at cost (INR)'], ...rows.map(r => [r.name, r.size, r.in, r.sold, r.left, (r.value / 100).toFixed(2)])];
+    const out = [['Product', 'Size', 'In', 'Sold', 'Left', 'Value at cost (INR)', 'Purchase rate (INR)', 'Profit (INR)'], ...rows.map(r => [r.name, r.size, r.in, r.sold, r.left, (r.value / 100).toFixed(2), r.costed ? (r.cost / r.costed / 100).toFixed(2) : '', r.sales ? (r.profit / 100).toFixed(2) : ''])];
     const a = el('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + out.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
     a.download = 'cutiemoo-stock.csv';
