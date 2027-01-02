@@ -800,11 +800,14 @@
     ['🌐 Website', /\b(website|domain)\b/i],
   ];
   const OTHER = '🧩 Other';
-  const groupOf = x => (GROUPS.find(g => g[1].test((x.cat || '') + ' ' + (x.note || ''))) || [OTHER])[0];
+  const titlesAll = [...GROUPS.map(g => g[0]), OTHER];
+  // A group picked when adding wins; older expenses are sorted by the words in them.
+  const groupOf = x => titlesAll.includes(x.group) ? x.group : (GROUPS.find(g => g[1].test((x.cat || '') + ' ' + (x.note || ''))) || [OTHER])[0];
+  window.expenseGroups = titlesAll;
   // Names are compared ignoring capitals, so "meta ads" and "Meta Ads" are one name.
   const key = x => (x.cat || '').trim().toLowerCase();
 
-  let group = '', name = '';
+  let group = '', name = '', noProof = false;
   const box = el('div', null);
   box.id = 'expFilter';
   box.style.marginBottom = '10px';
@@ -845,14 +848,21 @@
     select.onchange = () => { name = select.value; render(); };
     const label = el('label', 'Expense name');
     label.append(select);
-    box.replaceChildren(tiles, label);
-    if (!group && !name) return;
+    const missing = inGroup(group).filter(x => !hasProof(x)).length;
+    const proof = el('button', (noProof ? '✓ ' : '') + '📎 No proof (' + missing + ')', 'sm' + (noProof ? ' on' : ''));
+    proof.type = 'button';
+    proof.id = 'noProof';
+    proof.style.marginTop = '8px';
+    proof.setAttribute('aria-pressed', String(noProof));
+    proof.onclick = () => { noProof = !noProof; render(); };
+    box.replaceChildren(tiles, label, proof);
+    if (!group && !name && !noProof) return;
 
     // Expense rows are in the same order as the expenses in the chosen dates.
-    const matches = x => (!group || groupOf(x) === group) && (!name || key(x) === name);
+    const matches = x => (!group || groupOf(x) === group) && (!name || key(x) === name) && (!noProof || !hasProof(x));
     const found = list.filter(matches), rows = [...$('list').querySelectorAll('tr.k-expense')];
     rows.forEach((tr, i) => { tr.hidden = !list[i] || !matches(list[i]); });
-    const title = name ? names.get(name) : group;
+    const title = [name ? names.get(name) : group, noProof ? 'No proof' : ''].filter(Boolean).join(' · ');
     const amount = el('b', money(total(found)));
     amount.style.color = '#d13b6f';
     const card = el('div');
@@ -996,4 +1006,224 @@
   setMode = function (m) { baseMode(m); sync(); };
   reset = function () { baseReset(); clear(); sync(); };
   sync();
+})();
+
+// Add expense: choose the expense group.
+(() => {
+  const pick = el('select');
+  pick.id = 'expGroup';
+  pick.append(...['', ...window.expenseGroups].map(g => { const o = el('option', g || 'Automatic (from the name)'); o.value = g; return o; }));
+  const label = el('label', 'Expense group');
+  label.id = 'groupL';
+  label.append(pick);
+  $('catL').before(label);
+  const isExpense = t => t === 'invest' || t === 'direct';
+  const sync = () => { const on = mode === 'expense'; label.hidden = !on; label.style.display = on ? '' : 'none'; };
+  const baseMode = setMode, baseEdit = edit, baseReset = reset, basePut = put;
+  setMode = function (m) { baseMode(m); sync(); };
+  edit = function (x) { baseEdit(x); pick.value = window.expenseGroups.includes(x.group) ? x.group : ''; };
+  reset = function () { baseReset(); pick.value = ''; };
+  put = function (id, data) {
+    // While an expense name is being renamed, the saved group stays as it is.
+    if (isExpense(data.type) && !busy) {
+      const { group, ...rest } = data;
+      data = pick.value ? { ...rest, group: pick.value } : rest;
+    }
+    return basePut(id, data);
+  };
+  sync();
+})();
+
+// Stock book: dresses bought or removed, minus dresses sold, gives what is left.
+(() => {
+  const SIZES = ['Newborn', '0-3 M', '3-6 M', '6-9 M', '9-12 M', '12-18 M', '18-24 M', '2-3 Y', '3-4 Y', '4-5 Y', 'Free size'];
+  const LOW = 2;
+  const field = (text, input) => { const l = el('label', text); l.append(input); return l; };
+  const input = props => Object.assign(el('input'), props);
+  const select = values => { const s = el('select'); s.append(...values.map(([v, t]) => { const o = el('option', t); o.value = v; return o; })); return s; };
+
+  const kind = select([['in', 'Stock added'], ['out', 'Removed (damaged, gift, return)']]);
+  const name = input({ maxLength: 60, required: true, placeholder: 'Product name' });
+  name.setAttribute('list', 'dresses');
+  const size = select([['', 'Choose size'], ...SIZES.map(s => [s, s])]);
+  size.required = true;
+  const qty = input({ type: 'number', min: 1, max: 100000, step: 1, required: true, inputMode: 'numeric' });
+  const cost = input({ type: 'number', min: 0, max: 10000000, step: 0.01, placeholder: 'optional', inputMode: 'decimal' });
+  const date = input({ type: 'date', required: true, value: iso(new Date()) });
+  const save = el('button', 'Save stock', 'pri');
+  const form = el('form', null, 'row');
+  form.id = 'stockForm';
+  form.append(field('What happened', kind), field('Product name', name), field('Size', size), field('Pieces', qty), field('Cost per piece (₹)', cost), field('Date', date), save);
+  const msg = el('div', null, 'mut');
+  msg.setAttribute('role', 'status');
+  const summary = el('div', null, 'stats');
+  const search = input({ type: 'search', placeholder: 'Search product or size' });
+  const table = (heads) => { const t = el('table'), h = el('thead'), r = el('tr'), b = el('tbody'); r.append(...heads.map((x, i) => el('th', x, i > 1 ? 'num' : ''))); h.append(r); t.append(h, b); const w = el('div', null, 'wrap'); w.append(t); return { w, b }; };
+  const left = table(['Product', 'Size', 'In', 'Sold', 'Left']);
+  left.b.id = 'stockLeft';
+  const log = table(['Date', 'Product', 'Pieces', '']);
+  const history = el('details');
+  history.append(el('summary', 'Stock history'), log.w);
+  const unlisted = el('div', null, 'mut');
+  const download = el('button', 'Download stock list (CSV)');
+  download.type = 'button';
+  const card = el('section', null, 'card');
+  card.id = 'stockCard';
+  card.hidden = true;
+  card.append(el('h2', '👗 Stock book'), el('div', 'Add the dresses you have. Sales from the first stock date are taken off automatically.', 'mut'), form, msg, summary, search, left.w, unlisted, history, download);
+  document.querySelector('main section.card').parentNode.insertBefore(card, $('out').closest('p'));
+
+  const nav = document.querySelector('nav');
+  const tab = el('button', '👗 Stock');
+  tab.type = 'button';
+  tab.style.cssText = 'flex:1 1 auto;padding:8px 12px';
+  nav.append(tab);
+  nav.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    card.hidden = b !== tab;
+    if (b !== tab) { tab.className = ''; return; }
+    document.querySelectorAll('main section.card').forEach(s => { s.hidden = s !== card; });
+    nav.querySelectorAll('button').forEach(x => { x.className = x === tab ? 'pri' : ''; });
+    load();
+  });
+
+  // Each stock record is saved on its own, so partners can add without editing anything.
+  let records = [], loaded = false, rows = [];
+  const okay = r => r && typeof r.name === 'string' && SIZES.includes(r.size) && Number.isSafeInteger(r.qty) && typeof r.date === 'string';
+  async function api(path, options = {}) {
+    const key = Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k));
+    const token = JSON.parse(localStorage.getItem(key)).access_token;
+    const r = await fetch(window.SUPABASE_URL + '/rest/v1/' + path, { ...options,
+      headers: { apikey: window.SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Prefer: 'return=representation' } });
+    if (!r.ok) throw new Error(r.status);
+    return r.json();
+  }
+  const local = () => JSON.parse(localStorage.getItem('acctstock') || '[]');
+  async function load() {
+    try {
+      let all = [];
+      if (!db) all = local();
+      else for (let from = 0; ; from += 1000) {
+        const page = await api('docs?select=path,data&path=like.stock/*&order=path&limit=1000&offset=' + from);
+        all.push(...page.map(r => ({ ...r.data, id: r.path.slice(6) })));
+        if (page.length < 1000) break;
+      }
+      records = all.filter(okay);
+      loaded = true;
+      draw();
+    } catch (_) { msg.textContent = 'Could not load the stock. Open the Stock tab again.'; }
+  }
+
+  const keyOf = (n, s) => n.trim().toLowerCase() + '|' + s;
+  function totals() {
+    const map = new Map();
+    records.forEach(r => {
+      const k = keyOf(r.name, r.size);
+      const t = map.get(k) || { name: r.name, size: r.size, in: 0, sold: 0, from: r.date, cost: 0, costed: 0 };
+      t.in += r.qty;
+      if (r.date < t.from) t.from = r.date;
+      if (r.qty > 0 && r.cost > 0) { t.cost += r.cost * r.qty; t.costed += r.qty; }
+      map.set(k, t);
+    });
+    const missing = new Map();
+    items.filter(x => x.type === 'revenue' && Array.isArray(x.sizes)).forEach(x => x.sizes.forEach(s => {
+      if (!s || !s.name || !(s.qty > 0)) return;
+      const t = map.get(keyOf(s.name, s.size));
+      if (!t) missing.set(s.name + ' ' + s.size, (missing.get(s.name + ' ' + s.size) || 0) + s.qty);
+      else if (x.date >= t.from) t.sold += s.qty;
+    }));
+    const list = [...map.values()].map(t => ({ ...t, left: t.in - t.sold, value: t.costed ? Math.round(t.cost / t.costed * Math.max(0, t.in - t.sold)) : 0 }));
+    list.sort((a, b) => a.name.localeCompare(b.name) || SIZES.indexOf(a.size) - SIZES.indexOf(b.size));
+    return { list, missing };
+  }
+
+  function draw() {
+    if (!loaded) return;
+    const { list, missing } = totals();
+    rows = list;
+    const stat = (title, value) => { const d = el('div', null, 'stat'); d.append(el('span', title, 'mut'), el('b', value)); return d; };
+    summary.replaceChildren(stat('Pieces in stock', String(list.reduce((t, r) => t + Math.max(0, r.left), 0))),
+      stat('Running low (' + LOW + ' or less)', String(list.filter(r => r.left > 0 && r.left <= LOW).length)),
+      stat('Out of stock', String(list.filter(r => r.left <= 0).length)),
+      stat('Stock value (at cost)', money(list.reduce((t, r) => t + r.value, 0))));
+    const find = search.value.trim().toLowerCase();
+    const shown = list.filter(r => (r.name + ' ' + r.size).toLowerCase().includes(find));
+    left.b.replaceChildren(...shown.map(r => {
+      const tr = el('tr'), last = el('td', r.left + (r.left <= 0 ? ' · Out' : r.left <= LOW ? ' · Low' : ''), 'num' + (r.left <= LOW ? ' bad' : ''));
+      tr.append(el('td', r.name), el('td', r.size), el('td', String(r.in), 'num'), el('td', String(r.sold), 'num'), last);
+      return tr;
+    }));
+    if (!shown.length) { const tr = el('tr'), td = el('td', list.length ? 'Nothing matches.' : 'No stock added yet.', 'mut'); td.colSpan = 5; tr.append(td); left.b.append(tr); }
+    unlisted.textContent = missing.size ? 'Sold but not in the stock book: ' + [...missing].map(([k, n]) => k + ' × ' + n).join(', ') : '';
+    log.b.replaceChildren(...[...records].sort((a, b) => b.date.localeCompare(a.date)).map(r => {
+      const tr = el('tr'), act = el('td');
+      if (!db || window.isAdmin) {
+        const del = el('button', 'Delete', 'sm');
+        del.type = 'button';
+        del.onclick = async () => {
+          if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Sure?'; return; }
+          try {
+            if (db) { if (!(await api('docs?path=eq.stock/' + encodeURIComponent(r.id), { method: 'DELETE' })).length) throw new Error(); }
+            else localStorage.setItem('acctstock', JSON.stringify(local().filter(x => x.id !== r.id)));
+            msg.textContent = 'Deleted.';
+            await load();
+          } catch (_) { msg.textContent = 'Could not delete.'; }
+        };
+        act.append(del);
+      }
+      tr.append(el('td', r.date), el('td', r.name + ' · ' + r.size), el('td', (r.qty > 0 ? '+' : '') + r.qty, 'num'), act);
+      return tr;
+    }));
+  }
+  search.oninput = draw;
+
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const n = Number(qty.value), product = name.value.trim();
+    if (!ready || !product || !size.value || !Number.isInteger(n) || n < 1) { msg.textContent = 'Enter the product name, size and pieces.'; return; }
+    const id = newId();
+    const data = { name: product, size: size.value, qty: kind.value === 'out' ? -n : n, date: date.value };
+    if (kind.value === 'in' && Number(cost.value) > 0) data.cost = Math.round(Number(cost.value) * 100);
+    save.disabled = true;
+    try {
+      if (db) await api('docs', { method: 'POST', body: JSON.stringify({ path: 'stock/' + id, data }) });
+      else localStorage.setItem('acctstock', JSON.stringify([...local(), { ...data, id }]));
+      qty.value = ''; size.value = '';
+      msg.textContent = 'Saved ' + n + ' × ' + product + ' ' + data.size + '.';
+      await load();
+    } catch (_) { msg.textContent = 'Could not save. Please try again.'; }
+    save.disabled = false;
+  };
+
+  download.onclick = () => {
+    const q = v => { let s = String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    const out = [['Product', 'Size', 'In', 'Sold', 'Left', 'Value at cost (INR)'], ...rows.map(r => [r.name, r.size, r.in, r.sold, r.left, (r.value / 100).toFixed(2)])];
+    const a = el('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + out.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
+    a.download = 'cutiemoo-stock.csv';
+    a.click();
+  };
+
+  const baseRender = render;
+  render = function () { baseRender(); draw(); };
+})();
+
+// Monthly backup reminder on the Dashboard.
+(() => {
+  const note = el('div');
+  note.id = 'backupNote';
+  note.style.cssText = 'border:1px solid #d98a1f;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:13px';
+  const button = el('button', 'Download now', 'sm');
+  button.type = 'button';
+  button.style.marginLeft = '8px';
+  button.onclick = () => $('csv').click();
+  note.append(el('span', '💾 Backup due: download your Excel report once a month.'), button);
+  $('stats').before(note);
+  const last = () => { try { return Number(localStorage.getItem('acctbackup')) || 0; } catch (_) { return 0; } };
+  const check = () => { note.hidden = !ready || Date.now() - last() < 30 * 864e5; };
+  $('csv').addEventListener('click', () => { try { localStorage.setItem('acctbackup', String(Date.now())); } catch (_) {} check(); });
+  const baseRender = render;
+  render = function () { baseRender(); check(); };
+  check();
 })();
